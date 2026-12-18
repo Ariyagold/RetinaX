@@ -87,6 +87,8 @@ fn test_forged_result_rejected_and_emits_event() {
 
     // Submit forged result -> Verification fails
     client.submit_result(&executor, &task_id, &forged_result, &fake_proof);
+    let events_str = std::format!("{:?}", env.events().all());
+    assert!(events_str.contains("TSK_REJ"));
 
     // Task must transition to Failed, not Completed
     let task = client.get_task(&task_id).unwrap();
@@ -95,10 +97,6 @@ fn test_forged_result_rejected_and_emits_event() {
     // Executor must be penalized (slashed by 10)
     let info_after = client.get_executor_info(&executor).unwrap();
     assert_eq!(info_after.reputation, 90);
-
-    // Verify rejection event TSK_REJ was published
-    let events_str = std::format!("{:?}", env.events().all());
-    assert!(events_str.contains("TSK_REJ"));
 }
 
 #[test]

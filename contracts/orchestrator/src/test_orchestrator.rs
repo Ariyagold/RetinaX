@@ -10,9 +10,15 @@ mod tests {
     };
     use soroban_sdk::{testutils::Address as _, vec, Address, Env, String, Vec};
 
+    fn with_contract<F: FnOnce(&Env)>(f: F) {
+        let env = Env::default();
+        let contract_id = env.register(OrchestratorContract, ());
+        env.as_contract(&contract_id, || f(&env));
+    }
+
     #[test]
     fn test_orchestrator_initialization() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
 
         // Test successful initialization
@@ -26,11 +32,12 @@ mod tests {
             OrchestratorContract::initialize(env.clone(), admin, None),
             Err(TransactionError::TransactionExists)
         );
+        });
     }
 
     #[test]
     fn test_simple_transaction_success() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
         let initiator = Address::generate(&env);
         let contract_address = Address::generate(&env);
@@ -63,11 +70,12 @@ mod tests {
 
         // Should fail due to contract call failure, but transaction should be created
         assert!(result.is_err());
+        });
     }
 
     #[test]
     fn test_transaction_validation() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
         let _initiator = Address::generate(&env);
         let contract_address = Address::generate(&env);
@@ -113,11 +121,12 @@ mod tests {
             tx_manager.validate_transaction(&duplicate_ops),
             Err(TransactionError::InvalidInput)
         );
+        });
     }
 
     #[test]
     fn test_deadlock_detection() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
 
         // Initialize orchestrator
@@ -173,11 +182,12 @@ mod tests {
 
         // Second transaction should detect potential deadlock
         assert!(deadlock_detector.would_cause_deadlock(&2, &operations2));
+        });
     }
 
     #[test]
     fn test_rollback_functionality() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
 
         // Initialize orchestrator
@@ -215,11 +225,12 @@ mod tests {
         // Test rollback (should fail gracefully since contract doesn't exist)
         let result = rollback_manager.rollback_transaction(&log);
         assert!(result.is_err() || result.is_ok()); // Either way is fine for this test
+        });
     }
 
     #[test]
     fn test_timeout_configuration() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
 
         // Initialize orchestrator
@@ -262,11 +273,12 @@ mod tests {
             OrchestratorContract::update_timeout_config(env.clone(), admin, invalid_config),
             Err(TransactionError::InvalidInput)
         );
+        });
     }
 
     #[test]
     fn test_transaction_queries() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
         let _initiator = Address::generate(&env);
 
@@ -282,11 +294,12 @@ mod tests {
         // Test getting active transactions (should be empty initially)
         let active = OrchestratorContract::get_active_transactions(env.clone()).unwrap();
         assert_eq!(active.len(), 0);
+        });
     }
 
     #[test]
     fn test_manual_rollback() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
         let initiator = Address::generate(&env);
         let contract_address = Address::generate(&env);
@@ -322,11 +335,12 @@ mod tests {
             OrchestratorContract::rollback_transaction(env.clone(), admin.clone(), 999),
             Err(TransactionError::TransactionNotFound)
         );
+        });
     }
 
     #[test]
     fn test_timeout_processing() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
 
         // Initialize orchestrator
@@ -335,11 +349,12 @@ mod tests {
         // Test processing timeouts with no active transactions
         let timed_out = OrchestratorContract::process_timeouts(env.clone()).unwrap();
         assert_eq!(timed_out.len(), 0);
+        });
     }
 
     #[test]
     fn test_event_publishing() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
 
         // Initialize orchestrator
@@ -365,11 +380,12 @@ mod tests {
         EventPublisher::transaction_committed(&env, &log);
         EventPublisher::transaction_rolled_back(&env, &log);
         EventPublisher::transaction_timed_out(&env, &log);
+        });
     }
 
     #[test]
     fn test_error_handling() {
-        let env = Env::default();
+        with_contract(|env| {
         let non_admin = Address::generate(&env);
 
         // Test operations without initialization
@@ -397,11 +413,12 @@ mod tests {
             OrchestratorContract::rollback_transaction(env.clone(), non_admin.clone(), 1),
             Err(TransactionError::Unauthorized)
         );
+        });
     }
 
     #[test]
     fn test_authorization() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
         let non_admin = Address::generate(&env);
 
@@ -434,11 +451,12 @@ mod tests {
             OrchestratorContract::update_timeout_config(env.clone(), admin.clone(), new_config),
             Ok(())
         );
+        });
     }
 
     #[test]
     fn test_complex_transaction_scenarios() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
         let initiator = Address::generate(&env);
         let contract1 = Address::generate(&env);
@@ -484,11 +502,12 @@ mod tests {
 
         // Should fail due to contract call issues
         assert!(result.is_err());
+        });
     }
 
     #[test]
     fn test_performance_monitoring() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
 
         // Initialize orchestrator
@@ -499,11 +518,12 @@ mod tests {
         EventPublisher::gas_consumption(&env, 1, 1, 50000);
         EventPublisher::health_check(&env, 5, 10, 2);
         EventPublisher::monitoring_event(&env, &String::from_str(&env, "tx_rate"), 100, Some(150));
+        });
     }
 
     #[test]
     fn test_security_events() {
-        let env = Env::default();
+        with_contract(|env| {
         let admin = Address::generate(&env);
 
         // Initialize orchestrator
@@ -527,5 +547,6 @@ mod tests {
             &admin,
             vec![&env, String::from_str(&env, "test_transaction")],
         );
+        });
     }
 }

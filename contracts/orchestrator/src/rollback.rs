@@ -78,10 +78,14 @@ impl<'a> RollbackManager<'a> {
             args.push_back(param.into_val(self.env));
         }
 
-        // Invoke rollback — panics on failure which Soroban runtime catches
-        let _result: Val = self
-            .env
-            .invoke_contract(&operation.contract_address, &func_sym, args);
+        match self.env.try_invoke_contract::<Val, soroban_sdk::Error>(
+            &operation.contract_address,
+            &func_sym,
+            args,
+        ) {
+            Ok(Ok(_)) => {}
+            _ => return Err(TransactionError::RollbackFailed),
+        }
 
         rollback_info.rollback_successful = true;
         Ok(rollback_info)
