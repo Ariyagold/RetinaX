@@ -26,7 +26,7 @@ fn vote_as_delegate(
     id: u64,
     salt: u8,
 ) -> i128 {
-    let c = commitment(&gov.env, id, &VoteChoice::For, salt);
+    let c = commitment(&gov.env, id, voter, &VoteChoice::For, salt);
     gov.client.commit_vote_as_delegate(delegate, voter, &id, &c);
     gov.reveal(voter, id, &VoteChoice::For, salt)
 }
@@ -81,7 +81,7 @@ fn test_revoke_removes_weight_from_delegate() {
     assert!(gov.client.get_delegation(&a).is_none());
 
     let id = voting_proposal(&gov);
-    let c = commitment(&gov.env, id, &VoteChoice::For, 9);
+    let c = commitment(&gov.env, id, &a, &VoteChoice::For, 9);
     assert_eq!(
         gov.client.try_commit_vote_as_delegate(&d, &a, &id, &c),
         Err(Ok(ContractError::NotADelegate))
@@ -126,7 +126,7 @@ fn test_chain_delegation_is_not_transitive() {
     assert_eq!(gov.client.get_delegation_count(&c), 1);
 
     let id = voting_proposal(&gov);
-    let cm = commitment(&gov.env, id, &VoteChoice::For, 1);
+    let cm = commitment(&gov.env, id, &a, &VoteChoice::For, 1);
     assert_eq!(
         gov.client.try_commit_vote_as_delegate(&c, &a, &id, &cm),
         Err(Ok(ContractError::NotADelegate))
@@ -171,7 +171,7 @@ fn test_delegating_during_active_vote_hands_over_uncast_vote() {
     let id = voting_proposal(&gov);
 
     gov.client.delegate(&a, &d);
-    let c = commitment(&gov.env, id, &VoteChoice::For, 1);
+    let c = commitment(&gov.env, id, &a, &VoteChoice::For, 1);
     assert_eq!(
         gov.client.try_commit_vote(&a, &id, &c),
         Err(Ok(ContractError::HasDelegated))
@@ -189,7 +189,7 @@ fn test_delegating_after_committing_does_not_double_count() {
     gov.commit(&a, id, &VoteChoice::Against, 1);
     gov.client.delegate(&a, &d);
 
-    let c = commitment(&gov.env, id, &VoteChoice::For, 2);
+    let c = commitment(&gov.env, id, &a, &VoteChoice::For, 2);
     assert_eq!(
         gov.client.try_commit_vote_as_delegate(&d, &a, &id, &c),
         Err(Ok(ContractError::AlreadyCommitted))
@@ -208,11 +208,11 @@ fn test_revoking_after_delegate_committed_does_not_double_count() {
     gov.client.delegate(&a, &d);
     let id = voting_proposal(&gov);
 
-    let c = commitment(&gov.env, id, &VoteChoice::For, 1);
+    let c = commitment(&gov.env, id, &a, &VoteChoice::For, 1);
     gov.client.commit_vote_as_delegate(&d, &a, &id, &c);
     gov.client.revoke_delegation(&a);
 
-    let c2 = commitment(&gov.env, id, &VoteChoice::Against, 2);
+    let c2 = commitment(&gov.env, id, &a, &VoteChoice::Against, 2);
     assert_eq!(
         gov.client.try_commit_vote(&a, &id, &c2),
         Err(Ok(ContractError::AlreadyCommitted))
@@ -235,7 +235,7 @@ fn test_delegate_cannot_commit_twice_for_same_delegator() {
     gov.client.delegate(&a, &d);
     let id = voting_proposal(&gov);
 
-    let c = commitment(&gov.env, id, &VoteChoice::For, 1);
+    let c = commitment(&gov.env, id, &a, &VoteChoice::For, 1);
     gov.client.commit_vote_as_delegate(&d, &a, &id, &c);
     assert_eq!(
         gov.client.try_commit_vote_as_delegate(&d, &a, &id, &c),

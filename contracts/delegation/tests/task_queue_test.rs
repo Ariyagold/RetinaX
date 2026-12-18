@@ -110,7 +110,7 @@ fn update_task_persists_every_field_and_leaves_other_tasks_alone() {
             TaskStatus::Slushed,
         ] {
             updated.status = status;
-            update_task(&env, updated.clone());
+            update_task(&env, updated.clone()).unwrap();
             assert_eq!(get_task(&env, 2), Some(updated.clone()));
         }
 

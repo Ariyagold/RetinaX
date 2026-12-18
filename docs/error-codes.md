@@ -85,9 +85,50 @@ Contract-specific codes belong to their executing contract and should be matched
 | 24 | `InsufficientPermissions` |
 | 25 | `TransientFailure` |
 
+### Delegation (`DelegationError`)
+
+| Code | Variant |
+|---:|---|
+| 1 | `AlreadyInitialized` |
+| 2 | `TaskNotFound` |
+| 3 | `ExecutorNotRegistered` |
+| 4 | `TaskNotPending` |
+| 5 | `TaskNotAssigned` |
+| 6 | `NotAssignedExecutor` |
+| 7 | `DeadlinePassed` |
+| 8 | `TaskNotOverdue` |
+| 9 | `TaskFinalized` |
+| 10 | `InvalidCompletion` |
+
+### Governor (`ContractError`)
+
+| Code | Variant |
+|---:|---|
+| 1 | `NotInitialized` |
+| 2 | `AlreadyInitialized` |
+| 3 | `Unauthorized` |
+| 4 | `InvalidInput` |
+| 5 | `ProposalNotFound` |
+| 6 | `WrongPhase` |
+| 7 | `AlreadyCommitted` |
+| 8 | `AlreadyRevealed` |
+| 9 | `CommitmentMismatch` |
+| 10 | `NoCommitFound` |
+| 11 | `QuorumNotMet` |
+| 12 | `TimelockNotExpired` |
+| 13 | `VetoThresholdMet` |
+| 14 | `HasDelegated` |
+| 15 | `NotADelegate` |
+| 16 | `SelfDelegation` |
+| 17 | `InsufficientStake` |
+| 18 | `PhaseNotAdvanceable` |
+| 19 | `StakingUnavailable` |
+
+`StakingUnavailable` is returned when the configured staking contract is missing or a `get_staked` / `get_stake_age` call to it fails.
+
 ### Other Contract Errors
 
-Other contract crates define their own `#[contracterror]` enums, including `audit`, `key_manager`, `staking`, `treasury`, `governor`, `timelock`, `identity`, `zk_verifier`, `zk_voting`, `ai_integration`, `fhir`, `cross_chain`, `analytics`, `emr_bridge`, `vault`, `metering`, `orchestrator`, `events`, `delegation`, and `compliance`. Source enum declarations are the authoritative inventory while this reference is expanded; locate declarations with:
+Other contract crates define their own `#[contracterror]` enums, including `audit`, `key_manager`, `staking`, `treasury`, `timelock`, `identity`, `zk_verifier`, `zk_voting`, `ai_integration`, `fhir`, `cross_chain`, `analytics`, `emr_bridge`, `vault`, `metering`, `orchestrator`, `events`, and `compliance`. Source enum declarations are the authoritative inventory while this reference is expanded; locate declarations with:
 
 ```bash
 rg '#\[.*contracterror\]' contracts

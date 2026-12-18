@@ -5,10 +5,12 @@
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, Ledger},
+    xdr::ToXdr,
     Address, Bytes, BytesN, Env, String, Vec,
 };
 
 use crate::{
+    mock_staking::{MockStaking, MockStakingClient},
     proposal::{ProposalAction, ProposalPhase, ProposalType},
     voting::VoteChoice,
     GovernorContract, GovernorContractClient,
@@ -23,6 +25,7 @@ pub struct Gov {
     pub id: Address,
     pub client: GovernorContractClient<'static>,
     pub admin: Address,
+    pub staking: MockStakingClient<'static>,
 }
 
 /// Deploy and initialise a governor with the given total vote supply.
@@ -34,9 +37,10 @@ pub fn setup(total_vote_supply: i128) -> Gov {
     let id = env.register(GovernorContract, ());
     let client = GovernorContractClient::new(&env, &id);
     let admin = Address::generate(&env);
+    let staking = MockStakingClient::new(&env, &env.register(MockStaking, ()));
     client.initialize(
         &admin,
-        &Address::generate(&env),
+        &staking.address,
         &Address::generate(&env),
         &total_vote_supply,
     );
@@ -45,6 +49,7 @@ pub fn setup(total_vote_supply: i128) -> Gov {
         id,
         client,
         admin,
+        staking,
     }
 }
 
@@ -58,17 +63,11 @@ impl Gov {
     }
 
     pub fn set_stake(&self, who: &Address, amount: i128) {
-        self.env.as_contract(&self.id, || {
-            let key = (symbol_short!("M_STK"), who.clone());
-            self.env.storage().persistent().set(&key, &amount);
-        });
+        self.staking.stake(who, &amount);
     }
 
     pub fn set_age(&self, who: &Address, age_secs: u64) {
-        self.env.as_contract(&self.id, || {
-            let key = (symbol_short!("M_AGE"), who.clone());
-            self.env.storage().persistent().set(&key, &age_secs);
-        });
+        self.staking.pin_age(who, &age_secs);
     }
 
     pub fn advance(&self, secs: u64) {
@@ -120,7 +119,7 @@ impl Gov {
     }
 
     pub fn commit(&self, voter: &Address, id: u64, choice: &VoteChoice, salt: u8) {
-        let c = commitment(&self.env, id, choice, salt);
+        let c = commitment(&self.env, id, voter, choice, salt);
         self.client.commit_vote(voter, &id, &c);
     }
 
@@ -136,19 +135,38 @@ impl Gov {
     }
 }
 
-/// Mirror of `GovernorContract::hash_commitment`.
-pub fn commitment(env: &Env, proposal_id: u64, choice: &VoteChoice, salt: u8) -> BytesN<32> {
-    let mut data = Bytes::new(env);
-    for b in proposal_id.to_le_bytes().iter() {
-        data.push_back(*b);
-    }
+/// Independent mirror of `GovernorContract::hash_commitment` for a one-byte-repeated salt.
+pub fn commitment(
+    env: &Env,
+    proposal_id: u64,
+    voter: &Address,
+    choice: &VoteChoice,
+    salt: u8,
+) -> BytesN<32> {
+    commitment_with_salt(
+        env,
+        proposal_id,
+        voter,
+        choice,
+        &BytesN::from_array(env, &[salt; 32]),
+    )
+}
+
+/// SHA-256(proposal_id_le_u64 || voter_xdr || choice_byte || salt).
+pub fn commitment_with_salt(
+    env: &Env,
+    proposal_id: u64,
+    voter: &Address,
+    choice: &VoteChoice,
+    salt: &BytesN<32>,
+) -> BytesN<32> {
+    let mut data = Bytes::from_array(env, &proposal_id.to_le_bytes());
+    data.append(&voter.to_xdr(env));
     data.push_back(match choice {
         VoteChoice::For => 0,
         VoteChoice::Against => 1,
         VoteChoice::Veto => 2,
     });
-    for _ in 0..32 {
-        data.push_back(salt);
-    }
+    data.extend_from_array(&salt.to_array());
     env.crypto().sha256(&data).into()
 }

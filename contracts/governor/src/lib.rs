@@ -20,10 +20,12 @@ pub mod delegation;
 pub mod events;
 pub mod execution;
 pub mod proposal;
+pub mod staking;
 pub mod voting;
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype, symbol_short, Address, BytesN, Env, String, Symbol, Vec,
+    contract, contractimpl, contracttype, symbol_short, xdr::ToXdr, Address, Bytes, BytesN, Env,
+    String, Symbol, Vec,
 };
 
 use delegation::Delegation;
@@ -77,6 +79,7 @@ pub enum ContractError {
     SelfDelegation = 16,
     InsufficientStake = 17,
     PhaseNotAdvanceable = 18,
+    StakingUnavailable = 19,
 }
 
 // ── Public return types ───────────────────────────────────────────────────────
@@ -181,7 +184,7 @@ impl GovernorContract {
         }
 
         // Proposer must have stake.
-        let staked = Self::query_staked(&env, &proposer);
+        let staked = staking::staked_of(&env, &proposer)?;
         if staked <= 0 {
             return Err(ContractError::InsufficientStake);
         }
@@ -464,8 +467,8 @@ impl GovernorContract {
         }
 
         // Compute vote power using staked balance and stake age.
-        let staked = Self::query_staked(&env, &voter);
-        let stake_age = Self::query_stake_age(&env, &voter);
+        let staked = staking::staked_of(&env, &voter)?;
+        let stake_age = staking::stake_age_of(&env, &voter)?;
         let power = compute_vote_power(staked, stake_age);
 
         // Tally.
@@ -745,10 +748,10 @@ impl GovernorContract {
     }
 
     /// Return the current vote power for an address (read-only, does not commit).
-    pub fn get_vote_power(env: Env, voter: Address) -> i128 {
-        let staked = Self::query_staked(&env, &voter);
-        let age = Self::query_stake_age(&env, &voter);
-        compute_vote_power(staked, age)
+    pub fn get_vote_power(env: Env, voter: Address) -> Result<i128, ContractError> {
+        let staked = staking::staked_of(&env, &voter)?;
+        let age = staking::stake_age_of(&env, &voter)?;
+        Ok(compute_vote_power(staked, age))
     }
 
     // ── Internal helpers ──────────────────────────────────────────────────────
@@ -779,76 +782,42 @@ impl GovernorContract {
         Ok(())
     }
 
-    /// Query the staked balance of `voter` from the staking contract.
-    ///
-    /// In production this uses `env.invoke_contract`; here we read from
-    /// instance storage using the same key convention as `staking/src/lib.rs`
-    /// to allow simulation in tests without a live cross-contract call.
-    fn query_staked(env: &Env, voter: &Address) -> i128 {
-        // In a deployed environment replace this with:
-        //   let staking: Address = env.storage().instance().get(&STAKING_CONTRACT).unwrap();
-        //   env.invoke_contract(&staking, &symbol_short!("get_staked"), (voter.clone(),).into_val(env))
-        //
-        // For testability we use a mock key injected by tests.
-        let mock_key = (symbol_short!("M_STK"), voter.clone());
-        env.storage().persistent().get(&mock_key).unwrap_or(0i128)
-    }
-
-    /// Query how long `voter` has been staking (in seconds).
-    ///
-    /// This is the new view function added to the staking contract.
-    /// See `contracts/staking/src/lib.rs` `get_stake_age` addition.
-    fn query_stake_age(env: &Env, voter: &Address) -> u64 {
-        // Same pattern: replace with cross-contract call in production.
-        //   env.invoke_contract(&staking, &symbol_short!("get_stk_age"), (voter.clone(),).into_val(env))
-        let mock_key = (symbol_short!("M_AGE"), voter.clone());
-        env.storage().persistent().get(&mock_key).unwrap_or(0u64)
-    }
-
     /// Compute the vote commitment hash.
     ///
-    /// `commitment = SHA-256(proposal_id_le_bytes || voter_bytes || choice_byte || salt)`
+    /// `commitment = SHA-256(proposal_id_le_u64 || voter_xdr || choice_byte || salt)`
     ///
-    /// In Soroban, `env.crypto().sha256()` accepts a `Bytes` value.
+    /// `voter_xdr` is the canonical XDR of the voter's `ScVal::Address`, so
+    /// the same choice and salt commit differently for each voter.
     fn hash_commitment(
         env: &Env,
         proposal_id: u64,
-        _voter: &Address,
+        voter: &Address,
         choice: &VoteChoice,
         salt: &BytesN<32>,
     ) -> BytesN<32> {
-        use soroban_sdk::Bytes;
-
-        let mut data = Bytes::new(env);
-
-        // proposal_id as 8 little-endian bytes
-        let id_bytes = proposal_id.to_le_bytes();
-        for b in id_bytes.iter() {
-            data.push_back(*b);
-        }
-
-        // choice as a single byte
-        let choice_byte: u8 = match choice {
+        let mut data = Bytes::from_array(env, &proposal_id.to_le_bytes());
+        data.append(&voter.to_xdr(env));
+        data.push_back(match choice {
             VoteChoice::For => 0,
             VoteChoice::Against => 1,
             VoteChoice::Veto => 2,
-        };
-        data.push_back(choice_byte);
-
-        // salt (32 bytes)
-        for i in 0..32u32 {
-            data.push_back(salt.get(i).unwrap_or(0));
-        }
-
-        // Note: voter address bytes would be appended here in a full implementation
-        // using voter.to_string() or a canonical serialisation. Omitted for
-        // no_std compatibility; production code should include it.
+        });
+        data.append(&salt.clone().into());
 
         env.crypto().sha256(&data).into()
     }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod mock_staking;
+
+#[cfg(test)]
+mod test_commitment;
+
+#[cfg(test)]
+mod test_staking_integration;
 
 #[cfg(test)]
 mod tests;
