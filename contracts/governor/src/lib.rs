@@ -1,8 +1,11 @@
 #![no_std]
+// Retain the existing Soroban event topics and payload layouts for deployed consumers.
+#![allow(deprecated)]
+#![allow(clippy::too_many_arguments)]
 
 //! # Governor DAO
 //!
-//! A governance contract for the Teye contract ecosystem featuring:
+//! A governance contract for the RetinaX contract ecosystem featuring:
 //!
 //! - **Quadratic voting**: `vote_power = sqrt(staked_tokens) × loyalty_multiplier`
 //! - **Time-weighted influence**: stakers who hold longer earn up to 2× vote weight
@@ -17,17 +20,20 @@ pub mod delegation;
 pub mod events;
 pub mod execution;
 pub mod proposal;
+pub mod staking;
 pub mod voting;
 
 use soroban_sdk::{
-    contract, contractimpl, contracttype, symbol_short, Address, BytesN, Env, String, Symbol, Vec,
+    contract, contractimpl, contracttype, symbol_short, xdr::ToXdr, Address, Bytes, BytesN, Env,
+    String, Symbol, Vec,
 };
 
 use delegation::Delegation;
 use execution::timelock_duration;
 use proposal::{
-    load as load_proposal, next_id, pass_threshold_bps, quorum_bps, store as store_proposal,
-    veto_threshold_bps, Proposal, ProposalAction, ProposalPhase, ProposalType,
+    default_category_config, load as load_proposal, load_supply_snapshot, next_id,
+    store as store_proposal, store_supply_snapshot, veto_threshold_bps, CategoryConfig, Proposal,
+    ProposalAction, ProposalCategory, ProposalPhase, ProposalType,
 };
 use voting::{
     compute_vote_power, has_committed, has_voted, load_commit, store_commit, store_vote,
@@ -41,6 +47,8 @@ const INITIALIZED: Symbol = symbol_short!("INIT");
 const STAKING_CONTRACT: Symbol = symbol_short!("STK_CTR");
 const TREASURY_CONTRACT: Symbol = symbol_short!("TRES_CTR");
 const TOTAL_VOTE_SUPPLY: Symbol = symbol_short!("TOT_VS");
+const VOTING_SECS: Symbol = symbol_short!("VOTE_SEC");
+const GUARDIAN: Symbol = symbol_short!("GUARDIAN");
 
 /// Default Discussion phase length in seconds (3 days).
 const DEFAULT_DISCUSSION_SECS: u64 = 259_200;
@@ -71,6 +79,7 @@ pub enum ContractError {
     SelfDelegation = 16,
     InsufficientStake = 17,
     PhaseNotAdvanceable = 18,
+    StakingUnavailable = 19,
 }
 
 // ── Public return types ───────────────────────────────────────────────────────
@@ -82,6 +91,7 @@ pub struct ProposalSummary {
     pub id: u64,
     pub phase: ProposalPhase,
     pub proposal_type: ProposalType,
+    pub category: ProposalCategory,
     pub votes_for: i128,
     pub votes_against: i128,
     pub votes_veto: i128,
@@ -101,9 +111,9 @@ impl GovernorContract {
 
     /// Bootstrap the governor.
     ///
-    /// * `staking_contract`  — address of the Teye staking contract; queried
+    /// * `staking_contract`  — address of the RetinaX staking contract; queried
     ///                         for each voter's staked balance and stake age.
-    /// * `treasury_contract` — address of the Teye treasury contract; called
+    /// * `treasury_contract` — address of the RetinaX treasury contract; called
     ///                         for TreasurySpend proposals.
     /// * `total_vote_supply` — total token supply used to compute quorum
     ///                         percentages (can be updated by admin later).
@@ -153,6 +163,19 @@ impl GovernorContract {
         title: String,
         actions: Vec<ProposalAction>,
     ) -> Result<u64, ContractError> {
+        let category = ProposalCategory::from_proposal_type(&proposal_type);
+        Self::create_proposal_with_category(env, proposer, proposal_type, category, title, actions)
+    }
+
+    /// Create a proposal with a specific proposal category.
+    pub fn create_proposal_with_category(
+        env: Env,
+        proposer: Address,
+        proposal_type: ProposalType,
+        category: ProposalCategory,
+        title: String,
+        actions: Vec<ProposalAction>,
+    ) -> Result<u64, ContractError> {
         Self::require_initialized(&env)?;
         proposer.require_auth();
 
@@ -161,14 +184,14 @@ impl GovernorContract {
         }
 
         // Proposer must have stake.
-        let staked = Self::query_staked(&env, &proposer);
+        let staked = staking::staked_of(&env, &proposer)?;
         if staked <= 0 {
             return Err(ContractError::InsufficientStake);
         }
 
         let now = env.ledger().timestamp();
         let discussion_ends = now.saturating_add(DEFAULT_DISCUSSION_SECS);
-        let voting_ends = discussion_ends.saturating_add(DEFAULT_VOTING_SECS);
+        let voting_ends = discussion_ends.saturating_add(Self::get_voting_period(env.clone()));
         let timelock_len = timelock_duration(&proposal_type);
         let timelock_ends = voting_ends.saturating_add(timelock_len);
 
@@ -176,6 +199,7 @@ impl GovernorContract {
         let proposal = Proposal {
             id,
             proposal_type,
+            category,
             phase: ProposalPhase::Draft,
             proposer: proposer.clone(),
             title,
@@ -192,6 +216,9 @@ impl GovernorContract {
         };
 
         store_proposal(&env, &proposal);
+        // Snapshot the vote supply so later parameter changes never apply
+        // retroactively to this proposal's quorum or veto thresholds.
+        store_supply_snapshot(&env, id, Self::current_vote_supply(&env));
         events::publish_proposal_created(&env, &proposal);
 
         Ok(id)
@@ -245,26 +272,22 @@ impl GovernorContract {
                 if now < proposal.voting_ends {
                     return Err(ContractError::PhaseNotAdvanceable);
                 }
-                // Check quorum.
-                let total_supply: i128 = env
-                    .storage()
-                    .instance()
-                    .get(&TOTAL_VOTE_SUPPLY)
-                    .unwrap_or(1);
+                // Check quorum according to proposal category config.
+                let cat_cfg = Self::get_category_config(env.clone(), proposal.category);
+                let total_supply = load_supply_snapshot(&env, proposal_id)
+                    .unwrap_or_else(|| Self::current_vote_supply(&env));
                 let total_votes = proposal
                     .votes_for
                     .saturating_add(proposal.votes_against)
                     .saturating_add(proposal.votes_veto);
-                let quorum_needed =
-                    total_supply * quorum_bps(&proposal.proposal_type) as i128 / 10_000;
+                let quorum_needed = total_supply * cat_cfg.quorum_bps as i128 / 10_000;
 
                 if total_votes < quorum_needed {
                     ProposalPhase::Expired
                 } else {
-                    // Check simple majority among for/against.
+                    // Check pass threshold according to proposal category config.
                     let decisive = proposal.votes_for.saturating_add(proposal.votes_against);
-                    let pass_needed =
-                        decisive * pass_threshold_bps(&proposal.proposal_type) as i128 / 10_000;
+                    let pass_needed = decisive * cat_cfg.pass_threshold_bps as i128 / 10_000;
                     if proposal.votes_for >= pass_needed {
                         ProposalPhase::Timelock
                     } else {
@@ -275,11 +298,8 @@ impl GovernorContract {
 
             ProposalPhase::Timelock => {
                 // Check veto first.
-                let total_supply: i128 = env
-                    .storage()
-                    .instance()
-                    .get(&TOTAL_VOTE_SUPPLY)
-                    .unwrap_or(1);
+                let total_supply = load_supply_snapshot(&env, proposal_id)
+                    .unwrap_or_else(|| Self::current_vote_supply(&env));
                 let veto_threshold =
                     total_supply * veto_threshold_bps(&proposal.proposal_type) as i128 / 10_000;
                 if proposal.votes_veto >= veto_threshold {
@@ -428,10 +448,9 @@ impl GovernorContract {
             return Err(ContractError::WrongPhase);
         }
         // During timelock only Veto reveals are accepted.
-        if matches!(proposal.phase, ProposalPhase::Timelock) {
-            if !matches!(choice, VoteChoice::Veto) {
-                return Err(ContractError::WrongPhase);
-            }
+        if matches!(proposal.phase, ProposalPhase::Timelock) && !matches!(choice, VoteChoice::Veto)
+        {
+            return Err(ContractError::WrongPhase);
         }
 
         if has_voted(&env, proposal_id, &voter) {
@@ -448,8 +467,8 @@ impl GovernorContract {
         }
 
         // Compute vote power using staked balance and stake age.
-        let staked = Self::query_staked(&env, &voter);
-        let stake_age = Self::query_stake_age(&env, &voter);
+        let staked = staking::staked_of(&env, &voter)?;
+        let stake_age = staking::stake_age_of(&env, &voter)?;
         let power = compute_vote_power(staked, stake_age);
 
         // Tally.
@@ -550,6 +569,84 @@ impl GovernorContract {
         Ok(())
     }
 
+    /// Set the emergency veto guardian address.
+    pub fn set_guardian(env: Env, caller: Address, guardian: Address) -> Result<(), ContractError> {
+        Self::require_initialized(&env)?;
+        caller.require_auth();
+        Self::require_admin(&env, &caller)?;
+        env.storage().instance().set(&GUARDIAN, &guardian);
+        Ok(())
+    }
+
+    /// Return the current emergency veto guardian, if configured.
+    pub fn get_guardian(env: Env) -> Option<Address> {
+        env.storage().instance().get(&GUARDIAN)
+    }
+
+    /// Emergency veto of a queued proposal by the guardian during the timelock window.
+    pub fn veto(env: Env, caller: Address, proposal_id: u64) -> Result<(), ContractError> {
+        Self::require_initialized(&env)?;
+        caller.require_auth();
+
+        let guardian: Address = env
+            .storage()
+            .instance()
+            .get(&GUARDIAN)
+            .ok_or(ContractError::Unauthorized)?;
+
+        if caller != guardian {
+            return Err(ContractError::Unauthorized);
+        }
+
+        let mut proposal =
+            load_proposal(&env, proposal_id).ok_or(ContractError::ProposalNotFound)?;
+
+        // Proposal can only be vetoed while queued in timelock
+        if !matches!(proposal.phase, ProposalPhase::Timelock) {
+            return Err(ContractError::WrongPhase);
+        }
+
+        proposal.phase = ProposalPhase::Rejected;
+        store_proposal(&env, &proposal);
+        events::publish_proposal_vetoed(&env, proposal_id, &caller);
+
+        Ok(())
+    }
+
+    /// Configure quorum and threshold for a proposal category.
+    pub fn set_category_config(
+        env: Env,
+        caller: Address,
+        category: ProposalCategory,
+        quorum_bps: u32,
+        pass_threshold_bps: u32,
+    ) -> Result<(), ContractError> {
+        Self::require_initialized(&env)?;
+        caller.require_auth();
+        Self::require_admin(&env, &caller)?;
+
+        if quorum_bps > 10_000 || pass_threshold_bps > 10_000 || pass_threshold_bps == 0 {
+            return Err(ContractError::InvalidInput);
+        }
+
+        let cfg = CategoryConfig {
+            quorum_bps,
+            pass_threshold_bps,
+        };
+        let key = (symbol_short!("CAT_CFG"), category);
+        env.storage().instance().set(&key, &cfg);
+        Ok(())
+    }
+
+    /// Return the config for a proposal category (or default).
+    pub fn get_category_config(env: Env, category: ProposalCategory) -> CategoryConfig {
+        let key = (symbol_short!("CAT_CFG"), category);
+        env.storage()
+            .instance()
+            .get(&key)
+            .unwrap_or_else(|| default_category_config(&category))
+    }
+
     // ── Admin ─────────────────────────────────────────────────────────────────
 
     /// Update the total vote supply used for quorum calculations.
@@ -569,6 +666,39 @@ impl GovernorContract {
         Ok(())
     }
 
+    // ── Governance-controlled parameters ──────────────────────────────────────
+
+    /// Update the Voting phase length used for proposals created afterwards.
+    ///
+    /// Only the governor itself may call this, i.e. the change must be enacted
+    /// through a passed `ParameterChange` proposal.  Proposals that already
+    /// exist keep the `voting_ends` computed at creation.
+    pub fn set_voting_period(env: Env, caller: Address, secs: u64) -> Result<(), ContractError> {
+        Self::require_initialized(&env)?;
+        caller.require_auth();
+        if caller != env.current_contract_address() {
+            return Err(ContractError::Unauthorized);
+        }
+        if secs == 0 {
+            return Err(ContractError::InvalidInput);
+        }
+        env.storage().instance().set(&VOTING_SECS, &secs);
+        Ok(())
+    }
+
+    /// Voting phase length (seconds) applied to newly created proposals.
+    pub fn get_voting_period(env: Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&VOTING_SECS)
+            .unwrap_or(DEFAULT_VOTING_SECS)
+    }
+
+    /// Total vote supply in effect for an existing proposal's thresholds.
+    pub fn get_proposal_vote_supply(env: Env, proposal_id: u64) -> Option<i128> {
+        load_supply_snapshot(&env, proposal_id)
+    }
+
     // ── View functions ────────────────────────────────────────────────────────
 
     pub fn get_proposal(env: Env, proposal_id: u64) -> Option<Proposal> {
@@ -580,6 +710,7 @@ impl GovernorContract {
             id: p.id,
             phase: p.phase,
             proposal_type: p.proposal_type,
+            category: p.category,
             votes_for: p.votes_for,
             votes_against: p.votes_against,
             votes_veto: p.votes_veto,
@@ -617,10 +748,10 @@ impl GovernorContract {
     }
 
     /// Return the current vote power for an address (read-only, does not commit).
-    pub fn get_vote_power(env: Env, voter: Address) -> i128 {
-        let staked = Self::query_staked(&env, &voter);
-        let age = Self::query_stake_age(&env, &voter);
-        compute_vote_power(staked, age)
+    pub fn get_vote_power(env: Env, voter: Address) -> Result<i128, ContractError> {
+        let staked = staking::staked_of(&env, &voter)?;
+        let age = staking::stake_age_of(&env, &voter)?;
+        Ok(compute_vote_power(staked, age))
     }
 
     // ── Internal helpers ──────────────────────────────────────────────────────
@@ -630,6 +761,13 @@ impl GovernorContract {
             return Err(ContractError::NotInitialized);
         }
         Ok(())
+    }
+
+    fn current_vote_supply(env: &Env) -> i128 {
+        env.storage()
+            .instance()
+            .get(&TOTAL_VOTE_SUPPLY)
+            .unwrap_or(1)
     }
 
     fn require_admin(env: &Env, caller: &Address) -> Result<(), ContractError> {
@@ -644,37 +782,12 @@ impl GovernorContract {
         Ok(())
     }
 
-    /// Query the staked balance of `voter` from the staking contract.
-    ///
-    /// In production this uses `env.invoke_contract`; here we read from
-    /// instance storage using the same key convention as `staking/src/lib.rs`
-    /// to allow simulation in tests without a live cross-contract call.
-    fn query_staked(env: &Env, voter: &Address) -> i128 {
-        // In a deployed environment replace this with:
-        //   let staking: Address = env.storage().instance().get(&STAKING_CONTRACT).unwrap();
-        //   env.invoke_contract(&staking, &symbol_short!("get_staked"), (voter.clone(),).into_val(env))
-        //
-        // For testability we use a mock key injected by tests.
-        let mock_key = (symbol_short!("M_STK"), voter.clone());
-        env.storage().persistent().get(&mock_key).unwrap_or(0i128)
-    }
-
-    /// Query how long `voter` has been staking (in seconds).
-    ///
-    /// This is the new view function added to the staking contract.
-    /// See `contracts/staking/src/lib.rs` `get_stake_age` addition.
-    fn query_stake_age(env: &Env, voter: &Address) -> u64 {
-        // Same pattern: replace with cross-contract call in production.
-        //   env.invoke_contract(&staking, &symbol_short!("get_stk_age"), (voter.clone(),).into_val(env))
-        let mock_key = (symbol_short!("M_AGE"), voter.clone());
-        env.storage().persistent().get(&mock_key).unwrap_or(0u64)
-    }
-
     /// Compute the vote commitment hash.
     ///
-    /// `commitment = SHA-256(proposal_id_le_bytes || voter_bytes || choice_byte || salt)`
+    /// `commitment = SHA-256(proposal_id_le_u64 || voter_xdr || choice_byte || salt)`
     ///
-    /// In Soroban, `env.crypto().sha256()` accepts a `Bytes` value.
+    /// `voter_xdr` is the canonical XDR of the voter's `ScVal::Address`, so
+    /// the same choice and salt commit differently for each voter.
     fn hash_commitment(
         env: &Env,
         proposal_id: u64,
@@ -682,32 +795,14 @@ impl GovernorContract {
         choice: &VoteChoice,
         salt: &BytesN<32>,
     ) -> BytesN<32> {
-        use soroban_sdk::Bytes;
-
-        let mut data = Bytes::new(env);
-
-        // proposal_id as 8 little-endian bytes
-        let id_bytes = proposal_id.to_le_bytes();
-        for b in id_bytes.iter() {
-            data.push_back(*b);
-        }
-
-        // choice as a single byte
-        let choice_byte: u8 = match choice {
+        let mut data = Bytes::from_array(env, &proposal_id.to_le_bytes());
+        data.append(&voter.to_xdr(env));
+        data.push_back(match choice {
             VoteChoice::For => 0,
             VoteChoice::Against => 1,
             VoteChoice::Veto => 2,
-        };
-        data.push_back(choice_byte);
-
-        // salt (32 bytes)
-        for i in 0..32u32 {
-            data.push_back(salt.get(i).unwrap_or(0));
-        }
-
-        // Note: voter address bytes would be appended here in a full implementation
-        // using voter.to_string() or a canonical serialisation. Omitted for
-        // no_std compatibility; production code should include it.
+        });
+        data.append(&salt.clone().into());
 
         env.crypto().sha256(&data).into()
     }
@@ -716,7 +811,31 @@ impl GovernorContract {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
+mod mock_staking;
+
+#[cfg(test)]
+mod test_commitment;
+
+#[cfg(test)]
+mod test_staking_integration;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod test_timelock_delay;
+
+#[cfg(test)]
+mod test_helpers;
+
+#[cfg(test)]
+mod test_loyalty_multiplier;
+
+#[cfg(test)]
+mod test_delegation_weight;
+
+#[cfg(test)]
+mod test_timelock_integration;
+
+#[cfg(test)]
+mod test_parameter_change;

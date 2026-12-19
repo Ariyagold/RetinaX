@@ -14,7 +14,7 @@ The `vision_records` contract is the central clinical data management module in 
 | **Privacy by Default** | All record payloads are encrypted; only hashes stored on-chain |
 | **Auditability** | Every access (read/write) is logged with caller, timestamp, and result |
 | **Emergency Access** | Break-glass mechanism for life-threatening situations |
-| **Composability** | Integrates with `access_control`, `key_manager`, `audit`, and `teye_common` libraries |
+| **Composability** | Integrates with `access_control`, `key_manager`, `audit`, and `retinax_common` libraries |
 | **Gas Efficiency** | Batch operations, TTL management, and optimized storage patterns |
 
 ---
@@ -27,7 +27,7 @@ flowchart TB
         AC[access_control]
         KM[key_manager]
         AUD[audit]
-        COMMON[teye_common]
+        COMMON[retinax_common]
     end
 
     subgraph VR["vision_records Contract"]
@@ -88,7 +88,24 @@ pub struct VisionRecord {
 }
 ```
 
-### 3.2 AccessGrant
+### 3.2 Examination Versions
+
+Eye examination corrections are stored as immutable versions. The current
+examination remains available through `get_eye_examination`; callers with
+record read access can retrieve the full ordered history with
+`get_record_history`.
+
+Each history entry contains a monotonically increasing `version`, the exam
+payload, its SHA-256 `hash`, and an optional `previous_hash`. The first
+version has no predecessor; each amendment hashes its version number,
+payload, and previous version hash. This links the history into a tamper-
+evident chain while preserving prior examination payloads.
+
+Successful examination updates emit an `AMENDED` event containing the record
+ID, version, current hash, and predecessor hash. Initial examination creation
+does not emit this event.
+
+### 3.3 AccessGrant
 
 Represents a time-bounded access grant from a patient to a grantee.
 
@@ -102,7 +119,7 @@ pub struct AccessGrant {
 }
 ```
 
-### 3.3 ConsentGrant
+### 3.4 ConsentGrant
 
 Patient consent for specific data-sharing purposes.
 
@@ -117,7 +134,7 @@ pub struct ConsentGrant {
 }
 ```
 
-### 3.4 EmergencyAccess
+### 3.5 EmergencyAccess
 
 Break-glass access grant for emergency situations.
 
@@ -201,13 +218,17 @@ flowchart TD
 | Key Pattern | Type | Purpose |
 |-------------|------|---------|
 | `(RECORD, id)` | Persistent | Vision record by ID |
+| `(EXAM, id)` | Persistent | Current eye examination |
+| `(EXHIST, id, version)` | Persistent | Immutable examination version with hash link |
+| `(EXH_CNT, id)` | Persistent | Latest examination history version |
+| `(EXH_HASH, id)` | Persistent | Latest examination hash for linking amendments |
 | `(PAT_REC, patient)` | Persistent | Patient's record ID list |
 | `(ACCESS, patient, grantee)` | Persistent | Access grants |
 | `(REC_ACC, record_id, grantee)` | Persistent | Record-level access grants |
 | `(CONSENT, patient, grantee)` | Persistent | Consent grants |
 | `(USER, address)` | Persistent | User registration data |
 | `(EMRG_ACC, id)` | Persistent | Emergency access grants |
-| `(EMRG_PAT, patient, id)` | Persistent | Emergency access by patient |
+| `(EMRG_PAT, patient)` | Persistent | Patient's emergency access ID list |
 | `ADMIN` | Instance | Contract admin address |
 | `PEND_ADM` | Instance | Pending admin transfer |
 | `INIT` | Instance | Initialization flag |
@@ -234,7 +255,7 @@ The contract supports two encryption modes:
 
 - Master key stored on-chain under `(ENC_KEY, version)`
 - Current version tracked in `ENC_CUR` instance key
-- Uses `teye_common::KeyManager` for AES encryption/decryption
+- Uses `retinax_common::KeyManager` for AES encryption/decryption
 - Records store the encrypted hash; decryption happens on read for authorized callers
 
 ### 6.2 External Key Manager
@@ -279,7 +300,7 @@ let audit_entry = audit::create_audit_entry(
 audit::add_audit_entry(&env, &audit_entry);
 ```
 
-### 7.4 Teye Common Library
+### 7.4 RetinaX Common Library
 
 Provides shared utilities:
 - `ReentrancyGuard` — Reentrancy protection
@@ -364,6 +385,7 @@ All state-changing operations emit events for off-chain indexing:
 | `AdminTransferProposed` | Admin transfer initiated |
 | `AdminTransferAccepted` | Admin transfer completed |
 | `ExaminationAdded` | Eye examination data added |
+| `ExaminationAmended` (`AMENDED`) | Examination correction creates a linked version |
 | `AccessViolation` | Unauthorized access attempt |
 | `AuditLogEntry` | Access audit record |
 | `Error` | Contract error with context |

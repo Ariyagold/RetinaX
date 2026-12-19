@@ -21,10 +21,11 @@ use soroban_sdk::{
 };
 
 use crate::{
-    delegation,
+    mock_staking::{MockStaking, MockStakingClient},
     proposal::{ProposalAction, ProposalPhase, ProposalType},
+    test_helpers::commitment_with_salt,
     voting::{compute_vote_power, isqrt, loyalty_multiplier_scaled, VoteChoice, SCALE},
-    ContractError, GovernorContract, GovernorContractClient,
+    GovernorContract, GovernorContractClient,
 };
 
 // ── Test helpers ──────────────────────────────────────────────────────────────
@@ -33,34 +34,39 @@ fn create_env() -> Env {
     Env::default()
 }
 
-fn register_governor(env: &Env) -> (Address, GovernorContractClient) {
-    let contract_id = env.register_contract(None, GovernorContract);
+fn register_governor(env: &Env) -> (Address, GovernorContractClient<'_>) {
+    let contract_id = env.register(GovernorContract, ());
     let client = GovernorContractClient::new(env, &contract_id);
     (contract_id, client)
 }
 
 fn default_init(env: &Env, client: &GovernorContractClient) -> (Address, Address, Address) {
     let admin = Address::generate(env);
-    let staking = Address::generate(env);
+    let staking = env.register(MockStaking, ());
     let treasury = Address::generate(env);
     client.initialize(&admin, &staking, &treasury, &1_000_000_000i128);
     (admin, staking, treasury)
 }
 
-/// Inject a mock staked balance for a voter directly into persistent storage.
-fn set_mock_stake(env: &Env, contract_id: &Address, voter: &Address, amount: i128) {
-    env.as_contract(contract_id, || {
-        let key = (symbol_short!("M_STK"), voter.clone());
-        env.storage().persistent().set(&key, &amount);
+/// The staking contract the governor was initialised with.
+fn staking_client<'a>(env: &Env, contract_id: &Address) -> MockStakingClient<'a> {
+    let staking: Address = env.as_contract(contract_id, || {
+        env.storage()
+            .instance()
+            .get(&crate::STAKING_CONTRACT)
+            .unwrap()
     });
+    MockStakingClient::new(env, &staking)
 }
 
-/// Inject a mock stake age (seconds) for a voter.
+/// Set a voter's staked balance in the mock staking contract.
+fn set_mock_stake(env: &Env, contract_id: &Address, voter: &Address, amount: i128) {
+    staking_client(env, contract_id).stake(voter, &amount);
+}
+
+/// Pin a voter's stake age (seconds) in the mock staking contract.
 fn set_mock_age(env: &Env, contract_id: &Address, voter: &Address, age_secs: u64) {
-    env.as_contract(contract_id, || {
-        let key = (symbol_short!("M_AGE"), voter.clone());
-        env.storage().persistent().set(&key, &age_secs);
-    });
+    staking_client(env, contract_id).pin_age(voter, &age_secs);
 }
 
 fn single_action(env: &Env, target: &Address) -> Vec<ProposalAction> {
@@ -205,7 +211,7 @@ fn test_initialize_and_create_proposal() {
 #[test]
 fn test_create_proposal_requires_stake() {
     let env = create_env();
-    let (contract_id, client) = register_governor(&env);
+    let (_contract_id, client) = register_governor(&env);
     default_init(&env, &client);
 
     let proposer = Address::generate(&env);
@@ -263,8 +269,6 @@ fn test_full_lifecycle_happy_path() {
 
     // 4. Commit votes
     let salt_a = BytesN::from_array(&env, &[1u8; 32]);
-    let salt_b = BytesN::from_array(&env, &[2u8; 32]);
-
     // Compute commitments off-chain (same logic as hash_commitment in lib.rs).
     // For tests we use placeholder hashes and will not verify mismatch.
     // A full test would compute the exact SHA-256; here we test the flow.
@@ -539,31 +543,6 @@ fn test_double_commit_rejected() {
 
 // ── Replay / duplicate execution simulation ──────────────────────────────────
 
-/// Compute the commitment hash according to the current on-chain logic:
-/// SHA-256(proposal_id_le_bytes || choice_byte || salt_32bytes)
-fn compute_commitment(
-    env: &Env,
-    proposal_id: u64,
-    choice: &VoteChoice,
-    salt: &BytesN<32>,
-) -> BytesN<32> {
-    use soroban_sdk::Bytes;
-    let mut data = Bytes::new(env);
-    for b in proposal_id.to_le_bytes().iter() {
-        data.push_back(*b);
-    }
-    let choice_byte: u8 = match choice {
-        VoteChoice::For => 0,
-        VoteChoice::Against => 1,
-        VoteChoice::Veto => 2,
-    };
-    data.push_back(choice_byte);
-    for i in 0..32u32 {
-        data.push_back(salt.get(i).unwrap_or(0));
-    }
-    env.crypto().sha256(&data).into()
-}
-
 #[test]
 fn test_execute_proposal_is_not_replayable() {
     let env = create_env();
@@ -572,9 +551,9 @@ fn test_execute_proposal_is_not_replayable() {
 
     // Initialize with a small total supply so quorum is easy to meet.
     let admin = Address::generate(&env);
-    let staking = Address::generate(&env);
+    let staking = env.register(MockStaking, ());
     let treasury = Address::generate(&env);
-    client.initialize(&admin, &staking, &treasury, &1_000i128);
+    client.initialize(&admin, &staking, &treasury, &500i128);
 
     let proposer = Address::generate(&env);
     let voter = Address::generate(&env);
@@ -599,7 +578,7 @@ fn test_execute_proposal_is_not_replayable() {
     // Commit + reveal a FOR vote with a matching commitment.
     let salt = BytesN::from_array(&env, &[9u8; 32]);
     let choice = VoteChoice::For;
-    let commitment = compute_commitment(&env, id, &choice, &salt);
+    let commitment = commitment_with_salt(&env, id, &voter, &choice, &salt);
     client.commit_vote(&voter, &id, &commitment);
     let revealed_power = client.reveal_vote(&voter, &id, &choice, &salt);
     assert!(revealed_power > 0);
@@ -625,4 +604,111 @@ fn test_execute_proposal_is_not_replayable() {
     // Replay attempt: executing again must fail (proposal no longer in Execution phase).
     let res = client.try_execute_proposal(&executor, &id);
     assert!(res.is_err());
+}
+
+#[test]
+fn test_emergency_veto_guardian() {
+    let env = create_env();
+    env.mock_all_auths();
+    let (contract_id, client) = register_governor(&env);
+    let admin = Address::generate(&env);
+    let staking = env.register(MockStaking, ());
+    let treasury = Address::generate(&env);
+    client.initialize(&admin, &staking, &treasury, &500i128);
+
+    let guardian = Address::generate(&env);
+    let attacker = Address::generate(&env);
+
+    client.set_guardian(&admin, &guardian);
+    assert_eq!(client.get_guardian(), Some(guardian.clone()));
+
+    let proposer = Address::generate(&env);
+    let voter = Address::generate(&env);
+    set_mock_stake(&env, &contract_id, &proposer, 5_000);
+    set_mock_stake(&env, &contract_id, &voter, 10_000);
+
+    let target = Address::generate(&env);
+    let actions = single_action(&env, &target);
+
+    let id = client.create_proposal(
+        &proposer,
+        &ProposalType::ParameterChange,
+        &String::from_str(&env, "Malicious proposal to veto"),
+        &actions,
+    );
+
+    // Cannot veto while in Draft phase
+    let res = client.try_veto(&guardian, &id);
+    assert!(matches!(res, Err(Ok(crate::ContractError::WrongPhase))));
+
+    // Advance to Voting
+    client.advance_phase(&proposer, &id);
+    advance_time(&env, 3 * 24 * 3600 + 1);
+    client.advance_phase(&voter, &id);
+
+    // Vote FOR and advance to Timelock
+    let salt = BytesN::from_array(&env, &[1u8; 32]);
+    let choice = VoteChoice::For;
+    let commitment = commitment_with_salt(&env, id, &voter, &choice, &salt);
+    client.commit_vote(&voter, &id, &commitment);
+    client.reveal_vote(&voter, &id, &choice, &salt);
+
+    advance_time(&env, 5 * 24 * 3600 + 1);
+    let phase = client.advance_phase(&voter, &id);
+    assert!(matches!(phase, ProposalPhase::Timelock));
+
+    // Attacker cannot veto
+    let res = client.try_veto(&attacker, &id);
+    assert!(matches!(res, Err(Ok(crate::ContractError::Unauthorized))));
+
+    // Guardian vetoes during timelock
+    client.veto(&guardian, &id);
+
+    let proposal = client.get_proposal(&id).unwrap();
+    assert!(matches!(proposal.phase, ProposalPhase::Rejected));
+}
+
+#[test]
+fn test_proposal_category_config() {
+    let env = create_env();
+    env.mock_all_auths();
+    let (contract_id, client) = register_governor(&env);
+    default_init(&env, &client);
+
+    let admin = Address::generate(&env);
+    env.as_contract(&contract_id, || {
+        env.storage().instance().set(&crate::ADMIN, &admin)
+    });
+
+    // Configure ContractUpgrade category with 35% quorum and 66% threshold
+    client.set_category_config(
+        &admin,
+        &crate::proposal::ProposalCategory::ContractUpgrade,
+        &3_500u32,
+        &6_600u32,
+    );
+
+    let cfg = client.get_category_config(&crate::proposal::ProposalCategory::ContractUpgrade);
+    assert_eq!(cfg.quorum_bps, 3_500u32);
+    assert_eq!(cfg.pass_threshold_bps, 6_600u32);
+
+    let proposer = Address::generate(&env);
+    set_mock_stake(&env, &contract_id, &proposer, 5_000);
+
+    let target = Address::generate(&env);
+    let actions = single_action(&env, &target);
+
+    let id = client.create_proposal_with_category(
+        &proposer,
+        &ProposalType::ContractUpgrade,
+        &crate::proposal::ProposalCategory::ContractUpgrade,
+        &String::from_str(&env, "Major contract upgrade"),
+        &actions,
+    );
+
+    let summary = client.get_proposal_summary(&id).unwrap();
+    assert_eq!(
+        summary.category,
+        crate::proposal::ProposalCategory::ContractUpgrade
+    );
 }

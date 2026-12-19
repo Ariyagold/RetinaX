@@ -2,18 +2,29 @@
    RetinaX — Clinical Interactive JS & GSAP + AOS Mega Animations
    ========================================================================== */
 
-document.addEventListener('DOMContentLoaded', () => {
-  initPageTransitions();
-  // 1. Initialize AOS (Animate On Scroll)
-  if (typeof AOS !== 'undefined') {
-    AOS.init({
-      duration: 800,
-      easing: 'ease-out-cubic',
-      once: true,
-      offset: 100
-    });
-  }
+const root =
+  typeof window !== 'undefined' ? window : typeof globalThis !== 'undefined' ? globalThis : {};
+root.RETINAX_CONTRACTS = Object.assign(
+  {
+    audit: '',
+    identity: '',
+    key_manager: '',
+    vision_records: '',
+  },
+  root.RETINAX_CONTRACTS || {}
+);
 
+root.RETINAX_DEPLOYMENTS = Object.assign(
+  {
+    testnet: { rpcUrl: 'https://soroban-testnet.stellar.org', contracts: { access_control: '' } },
+    mainnet: { rpcUrl: '', contracts: { access_control: '' } },
+  },
+  root.RETINAX_DEPLOYMENTS || {}
+);
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('DOMContentLoaded', () => {
+    initPageTransitions();
     // 1. Initialize AOS (Animate On Scroll)
     if (typeof AOS !== 'undefined') {
       AOS.init({
@@ -24,56 +35,106 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
 
-  // 3. Initialize Interactive Simulators
-  initNavigationA11y();
-  initDemoTabs();
-  initRBACSimulator();
-  initZKSimulator();
-  initAISimulator();
-  initFHIRSimulator();
-  initDataFetchSimulator();
-  initModal();
-  initGlobalSpinner();
-  initThemeToggle();
-  const year = document.getElementById('copyright-year');
-  if (year) year.textContent = String(new Date().getFullYear());
-});
+    // 3. Initialize Interactive Simulators
+    initNavigationA11y();
+    initDemoTabs();
+    initRBACSimulator();
+    initZKSimulator();
+    initAISimulator();
+    initFHIRSimulator();
+    initDataFetchSimulator();
+    initModal();
+    initWallet();
+    initGlobalSpinner();
+    initThemeToggle();
+    const year = document.getElementById('copyright-year');
+    if (year) year.textContent = String(new Date().getFullYear());
+  });
+}
 
 function initPageTransitions() {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  document.addEventListener('click', event => {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.addEventListener('click', (event) => {
     const link = event.target.closest('a[href]');
     if (!link || link.target === '_blank' || link.origin !== window.location.origin) return;
     const href = link.getAttribute('href');
     if (!href || href.startsWith('#') || href.startsWith('mailto:')) return;
     event.preventDefault();
     document.body.classList.add('page-transitioning');
-    window.setTimeout(() => { window.location.href = href; }, 180);
+    window.setTimeout(() => {
+      window.location.href = href;
+    }, 180);
   });
 }
 
 /* ==========================================================================
    Theme preference
    ========================================================================== */
+const THEME_STORAGE_KEY = 'retinax-theme';
+
+// Storage can throw (blocked cookies, some private modes), so reads and writes are guarded.
+// A missing or invalid stored value is treated as "no preference chosen".
+function readStoredTheme() {
+  try {
+    const value = window.localStorage && window.localStorage.getItem(THEME_STORAGE_KEY);
+    return value === 'light' || value === 'dark' ? value : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeStoredTheme(theme) {
+  try {
+    if (window.localStorage) window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch (_) {
+    // The theme still applies to this page view; it just will not be remembered.
+  }
+}
+
 function initThemeToggle() {
   const toggle = document.getElementById('theme-toggle');
   const root = document.documentElement;
-  const storedTheme = window.localStorage && window.localStorage.getItem('retinax-theme');
-  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   const setTheme = (theme) => {
     root.dataset.theme = theme;
     if (toggle) {
       toggle.setAttribute('aria-pressed', String(theme === 'dark'));
-      toggle.setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`);
-      toggle.textContent = theme === 'dark' ? '☀️ Light mode' : '🌙 Dark mode';
+      toggle.setAttribute(
+        'aria-label',
+        theme === 'dark'
+          ? i18nText('nav.themeToggleToLight', 'Switch to light mode')
+          : i18nText('nav.themeToggleToDark', 'Switch to dark mode')
+      );
+      toggle.textContent =
+        theme === 'dark'
+          ? i18nText('nav.themeLight', '☀️ Light mode')
+          : i18nText('nav.themeDark', '🌙 Dark mode');
     }
   };
 
-  setTheme(storedTheme || (prefersDark ? 'dark' : 'light'));
-  if (toggle) toggle.addEventListener('click', () => {
-    const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
-    setTheme(theme);
-    if (window.localStorage) window.localStorage.setItem('retinax-theme', theme);
+  setTheme(readStoredTheme() || (media && media.matches ? 'dark' : 'light'));
+
+  // Follow OS changes only while the visitor has not chosen a theme themselves.
+  if (media && media.addEventListener) {
+    media.addEventListener('change', (event) => {
+      if (!readStoredTheme()) setTheme(event.matches ? 'dark' : 'light');
+    });
+  }
+
+  if (toggle)
+    toggle.addEventListener('click', () => {
+      const theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      // Animate color changes for a moment so the switch is not jarring. Motion-reduced users get
+      // no transition, enforced in styles.css.
+      root.classList.add('theme-transition');
+      window.setTimeout(() => root.classList.remove('theme-transition'), 300);
+      setTheme(theme);
+      writeStoredTheme(theme);
+    });
+
+  document.addEventListener('retinax:languagechange', () => {
+    setTheme(root.dataset.theme === 'dark' ? 'dark' : 'light');
   });
 }
 
@@ -116,13 +177,16 @@ const ToastSystem = {
     const closeBtn = document.createElement('button');
     closeBtn.className = 'toast-close';
     closeBtn.innerHTML = '&times;';
-    closeBtn.setAttribute('aria-label', 'Close notification');
+    closeBtn.setAttribute('aria-label', i18nText('common.closeNotification', 'Close notification'));
     closeBtn.addEventListener('click', () => this.dismiss(toast));
 
     if (type === 'pending') {
       icon.innerHTML = '<span class="loading-spinner"></span>';
     } else if (type === 'success') {
-      icon.innerHTML = '&#10003;';
+      icon.innerHTML =
+        '<svg class="toast-checkmark" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<circle class="toast-checkmark-circle" cx="12" cy="12" r="10" pathLength="1"/>' +
+        '<polyline class="toast-checkmark-tick" points="7 12.5 10.5 16 17 8.5" pathLength="1"/></svg>';
     } else if (type === 'error') {
       icon.innerHTML = '&#10007;';
     } else if (type === 'warning') {
@@ -186,9 +250,9 @@ const CrossContractCall = {
 
   async execute(callId, operation, options = {}) {
     const {
-      pendingMsg = 'Transaction pending...',
-      successMsg = 'Transaction confirmed',
-      errorMsg = 'Transaction failed',
+      pendingMsg = i18nText('common.processing', 'Processing...'),
+      successMsg = i18nText('common.confirmed', 'Transaction confirmed'),
+      errorMsg = i18nText('common.failed', 'Transaction failed'),
       simulateFailure = false,
       failureRate = 0,
     } = options;
@@ -662,9 +726,389 @@ if (typeof window !== 'undefined') {
 }
 
 /* ==========================================================================
+   Stellar Networks & Freighter Wallet (Issue #283)
+   Uses @stellar/freighter-api, loaded in index.html as window.freighterApi.
+   ========================================================================== */
+const STELLAR_NETWORKS = Object.freeze({
+  testnet: Object.freeze({
+    labelKey: 'wallet.testnet',
+    label: 'Stellar Testnet',
+    passphrase: 'Test SDF Network ; September 2015',
+  }),
+  mainnet: Object.freeze({
+    labelKey: 'wallet.mainnet',
+    label: 'Stellar Mainnet',
+    passphrase: 'Public Global Stellar Network ; September 2015',
+  }),
+});
+const DEFAULT_NETWORK = 'testnet';
+const NETWORK_STORAGE_KEY = 'retinax-network';
+// How often Freighter is polled for account or network switches (the library default).
+const WALLET_WATCH_INTERVAL_MS = 3000;
+
+function isStellarNetwork(network) {
+  return Object.prototype.hasOwnProperty.call(STELLAR_NETWORKS, network);
+}
+
+function networkLabel(network) {
+  const config = STELLAR_NETWORKS[network];
+  return i18nText(config.labelKey, config.label);
+}
+
+function readStoredNetwork() {
+  try {
+    const value = window.localStorage && window.localStorage.getItem(NETWORK_STORAGE_KEY);
+    return isStellarNetwork(value) ? value : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeStoredNetwork(network) {
+  try {
+    if (window.localStorage) window.localStorage.setItem(NETWORK_STORAGE_KEY, network);
+  } catch (_) {
+    // The selection still applies to this page view; it just will not be remembered.
+  }
+}
+
+/** Error raised by wallet operations; `code` identifies the failure for the UI. */
+class WalletError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'WalletError';
+    this.code = code;
+  }
+}
+
+/**
+ * Freighter connection state. Listeners passed to subscribe() receive a snapshot after every
+ * change, whether it came from this page or from the extension.
+ */
+const FreighterWallet = {
+  address: '',
+  walletPassphrase: '',
+  network: DEFAULT_NETWORK,
+  _watcher: null,
+  _listeners: new Set(),
+
+  _api() {
+    return typeof window !== 'undefined' ? window.freighterApi : undefined;
+  },
+
+  /** Resolves true when the Freighter extension answers; the library gives up after 2 s. */
+  async isInstalled() {
+    const api = this._api();
+    if (!api) return false;
+    const result = await api.isConnected();
+    return Boolean(result && result.isConnected);
+  },
+
+  /** Asks Freighter for access (a popup on first use) and stores the selected account. */
+  async connect() {
+    if (!(await this.isInstalled())) {
+      throw new WalletError('not-installed', 'Freighter is not installed');
+    }
+    const api = this._api();
+    const access = await api.requestAccess();
+    if (access.error) throw new WalletError('rejected', access.error.message);
+    const details = await api.getNetwork();
+    if (details.error) throw new WalletError('network', details.error.message);
+
+    this.address = access.address;
+    this.walletPassphrase = details.networkPassphrase;
+    this._watch();
+    this._emit();
+    return this.address;
+  },
+
+  /**
+   * Ends the session on this page. Freighter has no API to revoke a site's access; users do that
+   * in the extension, which the watcher then reports as a disconnection.
+   */
+  disconnect() {
+    if (this._watcher) this._watcher.stop();
+    this._watcher = null;
+    this.address = '';
+    this.walletPassphrase = '';
+    this._emit();
+  },
+
+  setNetwork(network) {
+    if (!isStellarNetwork(network)) throw new TypeError(`Unsupported network: ${network}`);
+    this.network = network;
+    this._emit();
+  },
+
+  /** True when Freighter is set to a different network than the one selected on the page. */
+  hasNetworkMismatch() {
+    return (
+      Boolean(this.address) && this.walletPassphrase !== STELLAR_NETWORKS[this.network].passphrase
+    );
+  },
+
+  /** Has the connected account sign a transaction for the selected network. */
+  async signTransaction(xdr) {
+    const api = this._api();
+    if (!api || !this.address) throw new WalletError('not-connected', 'Connect Freighter first');
+    if (this.hasNetworkMismatch()) {
+      throw new WalletError(
+        'network-mismatch',
+        `Switch Freighter to ${STELLAR_NETWORKS[this.network].label}`
+      );
+    }
+    const result = await api.signTransaction(xdr, {
+      networkPassphrase: STELLAR_NETWORKS[this.network].passphrase,
+      address: this.address,
+    });
+    if (result.error) throw new WalletError('rejected', result.error.message);
+    return result.signedTxXdr;
+  },
+
+  /** Soroban RPC URL configured in Freighter, when it is on the selected network. */
+  async sorobanRpcUrl() {
+    const api = this._api();
+    if (!api || !this.address || this.hasNetworkMismatch()) return '';
+    const details = await api.getNetworkDetails();
+    return details.error ? '' : details.sorobanRpcUrl || '';
+  },
+
+  getState() {
+    return {
+      address: this.address,
+      connected: Boolean(this.address),
+      network: this.network,
+      networkMismatch: this.hasNetworkMismatch(),
+    };
+  },
+
+  subscribe(listener) {
+    this._listeners.add(listener);
+    return () => this._listeners.delete(listener);
+  },
+
+  _emit() {
+    const state = this.getState();
+    this._listeners.forEach((listener) => listener(state));
+  },
+
+  // Follows account and network switches made in the extension. An empty address means the
+  // wallet was locked or the site's access was revoked.
+  _watch() {
+    const api = this._api();
+    if (this._watcher || !api || typeof api.WatchWalletChanges !== 'function') return;
+    this._watcher = new api.WatchWalletChanges(WALLET_WATCH_INTERVAL_MS);
+    this._watcher.watch(({ address, networkPassphrase }) => {
+      if (!address) {
+        this.disconnect();
+        return;
+      }
+      this.address = address;
+      this.walletPassphrase = networkPassphrase;
+      this._emit();
+    });
+  },
+};
+
+/* ==========================================================================
+   Soroban RPC Contract Calls & access_control Client (Issue #284)
+   Uses @stellar/stellar-sdk, loaded in index.html as window.StellarSdk. Contract IDs and RPC
+   URLs come from window.RETINAX_DEPLOYMENTS, keyed by network.
+   ========================================================================== */
+// Role and Permission are integer enums in contracts/access_control/src/types.rs, so they are
+// passed and returned as u32 values.
+const ACCESS_CONTROL_ROLES = Object.freeze([
+  'None',
+  'Patient',
+  'Staff',
+  'Optometrist',
+  'Ophthalmologist',
+  'Admin',
+]);
+const ACCESS_CONTROL_PERMISSIONS = Object.freeze({
+  1: 'ReadAnyRecord',
+  2: 'WriteRecord',
+  3: 'ManageAccess',
+  4: 'ManageUsers',
+  5: 'SystemAdmin',
+});
+// AccessControlError codes, as declared in contracts/access_control/src/types.rs.
+const ACCESS_CONTROL_ERRORS = Object.freeze({
+  1: 'Unauthorized',
+  2: 'InvalidInput',
+  3: 'NotFound',
+  4: 'DelegationExpired',
+  5: 'Paused',
+  6: 'AlreadyExists',
+  7: 'AlreadyInitialized',
+  8: 'DelegationDepthExceeded',
+});
+const SOROBAN_TX_TIMEOUT_SECONDS = 30;
+// pollTransaction waits 1 s between attempts and ledgers close about every 5 s.
+const SOROBAN_POLL_ATTEMPTS = 30;
+
+function configuredContractId(network, contractName) {
+  const deployments = (typeof window !== 'undefined' && window.RETINAX_DEPLOYMENTS) || {};
+  const deployment = deployments[network] || {};
+  return (deployment.contracts || {})[contractName] || '';
+}
+
+/** Turns a Soroban failure into one readable line, naming access_control error codes. */
+function describeAccessControlError(error) {
+  const message = String((error && error.message) || error).split('\n')[0];
+  const match = /Error\(Contract, #(\d+)\)/.exec(message);
+  if (!match) return message;
+  const name = ACCESS_CONTROL_ERRORS[match[1]] || 'Unknown';
+  return `access_control error ${name} (Error(Contract, #${match[1]}))`;
+}
+
+const SorobanClient = {
+  _servers: new Map(),
+
+  sdk() {
+    const sdk = typeof window !== 'undefined' ? window.StellarSdk : undefined;
+    if (!sdk || !sdk.rpc) throw new Error('The Stellar SDK did not load');
+    return sdk;
+  },
+
+  async _target(network, contractName) {
+    const label = STELLAR_NETWORKS[network].label;
+    const contractId = configuredContractId(network, contractName);
+    if (!contractId) throw new Error(`No ${contractName} contract is configured for ${label}`);
+    const deployment = window.RETINAX_DEPLOYMENTS[network];
+    const rpcUrl = deployment.rpcUrl || (await FreighterWallet.sorobanRpcUrl());
+    if (!rpcUrl) throw new Error(`No Soroban RPC URL is configured for ${label}`);
+    return { contractId, rpcUrl, passphrase: STELLAR_NETWORKS[network].passphrase };
+  },
+
+  _server(rpcUrl) {
+    if (!this._servers.has(rpcUrl)) this._servers.set(rpcUrl, new (this.sdk().rpc.Server)(rpcUrl));
+    return this._servers.get(rpcUrl);
+  },
+
+  _transaction(account, target, method, args) {
+    const sdk = this.sdk();
+    return new sdk.TransactionBuilder(account, {
+      fee: sdk.BASE_FEE,
+      networkPassphrase: target.passphrase,
+    })
+      .addOperation(new sdk.Contract(target.contractId).call(method, ...args))
+      .setTimeout(SOROBAN_TX_TIMEOUT_SECONDS)
+      .build();
+  },
+
+  /** Simulates a read-only call and returns its decoded value. Nothing is signed or submitted. */
+  async read({ network, contract, method, args, source }) {
+    const sdk = this.sdk();
+    const target = await this._target(network, contract);
+    // Simulation never loads the source account, so any valid address works with sequence 0.
+    const tx = this._transaction(new sdk.Account(source, '0'), target, method, args);
+    const simulation = await this._server(target.rpcUrl).simulateTransaction(tx);
+    if (sdk.rpc.Api.isSimulationError(simulation)) throw new Error(simulation.error);
+    return { contractId: target.contractId, value: sdk.scValToNative(simulation.result.retval) };
+  },
+
+  /**
+   * Simulates, signs with the connected `signer`, submits, and waits for a state-changing call
+   * to settle.
+   */
+  async invoke({ network, contract, method, args, signer }) {
+    const sdk = this.sdk();
+    const target = await this._target(network, contract);
+    const server = this._server(target.rpcUrl);
+
+    let account;
+    try {
+      account = await server.getAccount(signer.address);
+    } catch (err) {
+      if (!/not found/i.test(err.message)) throw err;
+      throw new Error(`${signer.address} has no account on ${STELLAR_NETWORKS[network].label}`);
+    }
+    // prepareTransaction simulates, then adds the footprint, auth entries and resource fee.
+    const prepared = await server.prepareTransaction(
+      this._transaction(account, target, method, args)
+    );
+    const signedXdr = await signer.signTransaction(prepared.toXDR());
+    const sent = await server.sendTransaction(
+      sdk.TransactionBuilder.fromXDR(signedXdr, target.passphrase)
+    );
+    if (sent.status !== 'PENDING' && sent.status !== 'DUPLICATE') {
+      throw new Error(`The network did not accept the transaction (${sent.status})`);
+    }
+
+    const result = await server.pollTransaction(sent.hash, { attempts: SOROBAN_POLL_ATTEMPTS });
+    if (result.status !== sdk.rpc.Api.GetTransactionStatus.SUCCESS) {
+      const outcome = result.status === 'NOT_FOUND' ? 'was not confirmed in time' : 'failed';
+      throw new Error(`Transaction ${sent.hash} ${outcome}`);
+    }
+    return { contractId: target.contractId, hash: sent.hash, ledger: result.ledger };
+  },
+};
+
+/** Typed calls to contracts/access_control. */
+const AccessControlClient = {
+  _account(address) {
+    const sdk = SorobanClient.sdk();
+    if (!sdk.StrKey.isValidEd25519PublicKey(address)) {
+      throw new Error(`Not a valid Stellar account address: ${address || '(empty)'}`);
+    }
+    return sdk.nativeToScVal(address, { type: 'address' });
+  },
+
+  /** get_role(user) -> Role, as its u32 value. */
+  async getRole(network, user) {
+    const { contractId, value } = await SorobanClient.read({
+      network,
+      contract: 'access_control',
+      method: 'get_role',
+      args: [this._account(user)],
+      source: user,
+    });
+    return { contractId, role: Number(value) };
+  },
+
+  /** has_permission(user, permission) -> bool. */
+  async hasPermission(network, user, permission) {
+    const { contractId, value } = await SorobanClient.read({
+      network,
+      contract: 'access_control',
+      method: 'has_permission',
+      args: [this._account(user), SorobanClient.sdk().nativeToScVal(permission, { type: 'u32' })],
+      source: user,
+    });
+    return { contractId, granted: Boolean(value) };
+  },
+
+  /** assign_role(caller, user, role, expires_at), signed by the connected Freighter account. */
+  async assignRole(network, user, role, expiresAt) {
+    if (!FreighterWallet.address) {
+      throw new WalletError('not-connected', 'Connect Freighter to sign assign_role');
+    }
+    const sdk = SorobanClient.sdk();
+    const args = [
+      this._account(FreighterWallet.address),
+      this._account(user),
+      sdk.nativeToScVal(role, { type: 'u32' }),
+      sdk.nativeToScVal(BigInt(expiresAt), { type: 'u64' }),
+    ];
+    return SorobanClient.invoke({
+      network,
+      contract: 'access_control',
+      method: 'assign_role',
+      args,
+      signer: FreighterWallet,
+    });
+  },
+};
+
+/* ==========================================================================
    Button Loading State Helper
    ========================================================================== */
-function setButtonLoading(button, loading, loadingText = 'Processing...') {
+function setButtonLoading(
+  button,
+  loading,
+  loadingText = i18nText('common.processing', 'Processing...')
+) {
   if (!button) return;
 
   if (loading) {
@@ -690,7 +1134,11 @@ function showCCStatus(containerId, status, message) {
 
   const statusClass = `cc-status-${status}`;
   const statusLabel =
-    status === 'pending' ? 'PENDING' : status === 'success' ? 'CONFIRMED' : 'FAILED';
+    status === 'pending'
+      ? i18nText('common.pending', 'PENDING')
+      : status === 'success'
+        ? i18nText('common.confirmed', 'CONFIRMED')
+        : i18nText('common.failed', 'FAILED');
 
   container.className = `cc-status ${statusClass}`;
   container.innerHTML = `
@@ -731,6 +1179,8 @@ function initGlobalSpinner() {
 /* ==========================================================================
    GSAP Mega Animation Timelines
    ========================================================================== */
+// Retained for future opt-in page transitions; AOS handles the current page.
+// eslint-disable-next-line no-unused-vars
 function initGSAPAnimations() {
   if (typeof gsap === 'undefined') return;
 
@@ -866,118 +1316,174 @@ function initDemoTabs() {
 }
 
 /* ==========================================================================
-   RBAC Access Control Simulator
+   i18n helper
+   ========================================================================== */
+function i18nText(key, fallback, vars) {
+  let text = fallback;
+  if (
+    typeof window !== 'undefined' &&
+    window.RetinaXI18n &&
+    typeof window.RetinaXI18n.t === 'function'
+  ) {
+    text = window.RetinaXI18n.t(key, vars || {}, fallback) || fallback;
+  }
+  // The loader interpolates catalog values but returns the fallback untouched.
+  if (!vars) return text;
+  return text.replace(/\{(\w+)\}/g, (match, name) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match
+  );
+}
+
+/* ==========================================================================
+   RBAC Access Control Simulator (Issue #284)
+   Calls get_role, has_permission and assign_role on the deployed access_control contract.
    ========================================================================== */
 function initRBACSimulator() {
-  const patientInput = document.getElementById('input-patient-addr');
+  const form = document.getElementById('rbac-form');
+  const actionSelect = document.getElementById('rbac-action');
+  const userInput = document.getElementById('input-patient-addr');
+  const roleSelect = document.getElementById('rbac-role');
+  const permissionSelect = document.getElementById('rbac-permission');
+  const roleGroup = document.getElementById('rbac-role-group');
+  const permissionGroup = document.getElementById('rbac-permission-group');
+  const durationGroup = document.getElementById('rbac-duration-group');
   const durSlider = document.getElementById('dur-slider');
   const durVal = document.getElementById('dur-val');
-  const doctorSelect = document.getElementById('select-doctor');
-  const grantBtn = document.getElementById('btn-grant-access');
+  const submitBtn = document.getElementById('btn-grant-access');
   const previewCode = document.getElementById('preview-rbac-code');
+
+  function readCall() {
+    return {
+      action: actionSelect ? actionSelect.value : 'get_role',
+      user: userInput ? userInput.value.trim() : '',
+      role: Number(roleSelect ? roleSelect.value : 1),
+      permission: Number(permissionSelect ? permissionSelect.value : 1),
+      hours: Number(durSlider ? durSlider.value : 24),
+    };
+  }
+
+  function describeCall(call) {
+    const user = call.user || 'G...';
+    if (call.action === 'has_permission') {
+      const permission = ACCESS_CONTROL_PERMISSIONS[call.permission];
+      return `has_permission(user: ${user}, permission: ${permission} (${call.permission}))`;
+    }
+    if (call.action === 'assign_role') {
+      const caller = FreighterWallet.address || '<connected wallet>';
+      const role = ACCESS_CONTROL_ROLES[call.role];
+      return `assign_role(caller: ${caller}, user: ${user}, role: ${role} (${call.role}), expires_at: now + ${call.hours * 3600} s)`;
+    }
+    return `get_role(user: ${user})`;
+  }
+
+  function describeResult(call, result) {
+    if (call.action === 'get_role') {
+      return `// Result: ${ACCESS_CONTROL_ROLES[result.role] || 'Unknown'} (${result.role})`;
+    }
+    if (call.action === 'has_permission') return `// Result: ${result.granted}`;
+    return `// Result: confirmed in ledger ${result.ledger}\n// Transaction: ${result.hash}`;
+  }
+
+  function render(call, status, detail) {
+    if (!previewCode) return;
+    const network = FreighterWallet.network;
+    const contractId = configuredContractId(network, 'access_control') || '(not configured)';
+    previewCode.textContent = [
+      `// Soroban RPC: contracts/access_control::${call.action}()`,
+      `// Network: ${networkLabel(network)}`,
+      `// Contract: ${contractId}`,
+      describeCall(call),
+      '',
+      `// Status: ${status}`,
+      detail,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  function renderReady() {
+    render(readCall(), i18nText('demo.rbacReady', 'Ready'));
+  }
+
+  function showFieldsForAction() {
+    const { action } = readCall();
+    if (roleGroup) roleGroup.hidden = action !== 'assign_role';
+    if (durationGroup) durationGroup.hidden = action !== 'assign_role';
+    if (permissionGroup) permissionGroup.hidden = action !== 'has_permission';
+    renderReady();
+  }
+
+  function runCall(call) {
+    const network = FreighterWallet.network;
+    if (call.action === 'has_permission') {
+      return AccessControlClient.hasPermission(network, call.user, call.permission);
+    }
+    if (call.action === 'assign_role') {
+      const expiresAt = Math.floor(Date.now() / 1000) + call.hours * 3600;
+      return AccessControlClient.assignRole(network, call.user, call.role, expiresAt);
+    }
+    return AccessControlClient.getRole(network, call.user);
+  }
 
   if (durSlider && durVal) {
     durSlider.addEventListener('input', (e) => {
       const hours = e.target.value;
       durVal.textContent = hours;
       durSlider.setAttribute('aria-valuenow', hours);
-      durSlider.setAttribute('aria-valuetext', `${hours} Hours`);
-      updateRBACPreview();
+      durSlider.setAttribute('aria-valuetext', `${hours} ${i18nText('demo.hours', 'Hours')}`);
+      renderReady();
     });
   }
+  if (actionSelect) actionSelect.addEventListener('change', showFieldsForAction);
+  [userInput, roleSelect, permissionSelect].forEach((el) => {
+    if (el) el.addEventListener('change', renderReady);
+  });
 
-  if (doctorSelect) {
-    doctorSelect.addEventListener('change', updateRBACPreview);
-  }
+  // Default the target account to the connected wallet so a first call needs no typing.
+  FreighterWallet.subscribe((state) => {
+    if (state.connected && userInput && !userInput.value) userInput.value = state.address;
+    renderReady();
+  });
 
-  if (grantBtn) {
-    grantBtn.closest('form').addEventListener('submit', async (e) => {
+  if (form) {
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      try {
-        grantBtn.textContent = '⚡ Executing Soroban require_auth()...';
-        grantBtn.style.opacity = '0.7';
-        if (window.showGlobalSpinner) window.showGlobalSpinner('Executing Soroban require_auth()...');
-      setButtonLoading(grantBtn, true, 'Executing Soroban require_auth()...');
+      const call = readCall();
+      setButtonLoading(
+        submitBtn,
+        true,
+        i18nText('demo.rbacLoading', 'Calling access_control via Soroban RPC...')
+      );
+      if (previewCode) previewCode.setAttribute('aria-busy', 'true');
+      render(call, i18nText('demo.rbacPending', 'Pending...'));
 
-      const result = await CrossContractCall.execute('rbac-grant', async () => {
-        await invokeContractAction('grant_access', {
-          patient: patientInput ? patientInput.value : '',
-          grantee: doctorSelect ? doctorSelect.value : '',
-          durationSeconds: Number(durSlider ? durSlider.value : 24) * 3600,
-        });
-        await new Promise(resolve => setTimeout(resolve, 1200));
-        updateRBACPreview(true);
-        return { granted: true };
-      }, {
-        pendingMsg: 'Transaction Pending: Submitting access grant to Soroban...',
-        successMsg: 'Access Granted On-Chain — Transaction Confirmed',
-        errorMsg: 'Access Grant Failed',
+      const outcome = await CrossContractCall.execute(`rbac-${call.action}`, () => runCall(call), {
+        pendingMsg: i18nText('demo.rbacPending', 'Pending...'),
+        successMsg: i18nText('demo.rbacSuccess', 'Contract call confirmed'),
+        errorMsg: i18nText('demo.rbacError', 'Contract call failed'),
       });
 
-      setButtonLoading(grantBtn, false);
-
-      if (result.status === 'success') {
-        updateRBACPreview(true);
-        grantBtn.textContent = '✅ Access Granted On-Chain!';
-        setTimeout(() => {
-          try {
-            if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-            grantBtn.textContent = '✅ Access Granted On-Chain!';
-            grantBtn.style.opacity = '1';
-            updateRBACPreview(true);
-
-            setTimeout(() => {
-              grantBtn.textContent = 'Execute Soroban Auth';
-            }, 2500);
-          } catch (innerErr) {
-            if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-            grantBtn.textContent = 'Execute Soroban Auth';
-            grantBtn.style.opacity = '1';
-            if (window.showErrorFeedback) window.showErrorFeedback('RPC Error: Failed to process Soroban auth response.');
-          }
-        }, 700);
-      } catch (err) {
-        if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-        grantBtn.textContent = 'Execute Soroban Auth';
-        grantBtn.style.opacity = '1';
-        if (window.showErrorFeedback) window.showErrorFeedback('RPC Error: ' + (err.message || 'Unknown error during Soroban auth execution.'));
-          grantBtn.textContent = 'Execute Soroban Auth';
-        }, 2500);
+      setButtonLoading(submitBtn, false);
+      if (previewCode) previewCode.removeAttribute('aria-busy');
+      if (outcome.status === 'success') {
+        render(
+          call,
+          i18nText('demo.rbacSucceeded', 'Success'),
+          describeResult(call, outcome.result)
+        );
+      } else if (outcome.status === 'error') {
+        const reason = describeAccessControlError(outcome.error);
+        render(call, i18nText('demo.rbacFailed', 'Failed'), `// Error: ${reason}`);
+        if (window.showErrorFeedback) {
+          window.showErrorFeedback(
+            `${i18nText('demo.rbacError', 'Contract call failed')}: ${reason}`
+          );
+        }
       }
     });
   }
 
-  function updateRBACPreview(executed = false) {
-    const doctor = doctorSelect ? doctorSelect.value : 'GAB...DR_SMITH_OPTOMETRY';
-    const hours = durSlider ? durSlider.value : '24';
-    const statusStr = executed ? 'SUCCESS (LEDGER_ENFORCED)' : 'PENDING_SIGNATURE';
-    const durationText =
-      typeof window !== 'undefined' && window.RetinaXUtils && window.RetinaXUtils.formatDuration
-        ? window.RetinaXUtils.formatDuration(Number(hours) * 3600)
-        : `${hours} Hours`;
-    const contractAddress = ContractRegistry.get('vision_records');
-
-    if (previewCode) {
-      previewCode.textContent = `// Soroban Call: contracts/vision_records::grant_access()
-// Contract Address: ${contractAddress} (Routed via ContractRegistry)
-fn grant_access(env: Env, patient: Address, doctor: Address, ttl: u64) {
-    patient.require_auth(); // Validated GDC...PATIENT_KEY_99X
-    
-    // Target Clinic: ${doctor}
-    // Duration TTL: ${durationText} (${hours * 3600} Seconds)
-    let grant = AccessGrant {
-        granted_at: env.ledger().timestamp(),
-        expires_at: env.ledger().timestamp() + ${hours * 3600},
-        active: true,
-    };
-    
-    env.storage().persistent().set(&(patient, doctor), &grant);
-    env.events().publish(("access", "granted"), (patient, doctor));
-}
-
-// Transaction Status: ${statusStr}`;
-    }
-  }
+  showFieldsForAction();
 }
 
 /* ==========================================================================
@@ -1000,63 +1506,64 @@ function initZKSimulator() {
   }
 
   if (genZkBtn) {
-    genZkBtn.closest('form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        genZkBtn.textContent = '🛡️ Generating Groth16 Proof...';
-        if (window.showGlobalSpinner) window.showGlobalSpinner('Generating Groth16 Proof...');
-      setButtonLoading(genZkBtn, true, 'Generating Groth16 Proof...');
-
-      const score = acuitySlider ? acuitySlider.value : '20';
-      const zkContract = ContractRegistry.get('zk_verifier');
-
-      const result = await SorobanRPC.invoke(
-        'zk-proof',
-        {
-          patientAcuity: `20/${score}`,
-          proofBytes: '0xPREPARED_ZK_PROOF_BYTES',
-        },
-        {
-          delay: 1500,
-          pendingMsg: `Transaction Pending: Verifying ZK proof on [zk_verifier] (${truncateMiddle(zkContract, 6, 6)})...`,
-          successMsg: 'Proof Verified Valid — On-Chain Confirmation Received',
-          errorMsg: 'ZK Proof Verification Failed',
+    const form = genZkBtn.closest('form');
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        setButtonLoading(genZkBtn, true, i18nText('demo.zkLoading', 'Generating Groth16 Proof...'));
+        if (window.showGlobalSpinner) {
+          window.showGlobalSpinner(i18nText('demo.zkLoading', 'Generating Groth16 Proof...'));
         }
-      );
 
-      setButtonLoading(genZkBtn, false);
-
-      if (result.status === 'success') {
-        updateZKPreview(true);
-        genZkBtn.textContent = '✅ Proof Verified Valid!';
-        setTimeout(() => {
-          try {
-            if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-            genZkBtn.textContent = '✅ Proof Verified Valid!';
-            updateZKPreview(true);
-
-            setTimeout(() => {
-              genZkBtn.textContent = 'Generate Groth16 zk-SNARK';
-            }, 2500);
-          } catch (innerErr) {
-            if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-            genZkBtn.textContent = 'Generate Groth16 zk-SNARK';
-            if (window.showErrorFeedback) window.showErrorFeedback('RPC Error: Failed to verify ZK proof response.');
+        const score = acuitySlider ? acuitySlider.value : '20';
+        const zkContract = ContractRegistry.get('zk_verifier');
+        let result = null;
+        try {
+          result = await SorobanRPC.invoke(
+            'zk-proof',
+            {
+              patientAcuity: `20/${score}`,
+              proofBytes: '0xPREPARED_ZK_PROOF_BYTES',
+            },
+            {
+              delay: 1500,
+              pendingMsg: `Transaction Pending: Verifying ZK proof on [zk_verifier] (${truncateMiddle(zkContract, 6, 6)})...`,
+              successMsg: i18nText(
+                'demo.zkSuccess',
+                'Proof Verified Valid — On-Chain Confirmation Received'
+              ),
+              errorMsg: i18nText('demo.zkError', 'ZK Proof Verification Failed'),
+            }
+          );
+        } catch (err) {
+          if (window.showErrorFeedback) {
+            window.showErrorFeedback(
+              i18nText('demo.zkError', 'ZK Proof Verification Failed') +
+                ': ' +
+                (err.message || String(err))
+            );
           }
-        }, 800);
-      } catch (err) {
-        if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-        genZkBtn.textContent = 'Generate Groth16 zk-SNARK';
-        if (window.showErrorFeedback) window.showErrorFeedback('RPC Error: ' + (err.message || 'Unknown error during ZK proof generation.'));
-          genZkBtn.textContent = 'Generate Groth16 zk-SNARK';
-        }, 2500);
-      }
-    });
+        } finally {
+          setButtonLoading(genZkBtn, false);
+          if (window.hideGlobalSpinner) window.hideGlobalSpinner();
+        }
+
+        if (result && result.status === 'success') {
+          updateZKPreview(true);
+          genZkBtn.textContent = i18nText('demo.zkVerified', '✅ Proof Verified Valid!');
+          window.setTimeout(() => {
+            genZkBtn.textContent = i18nText('demo.generateProof', 'Generate Groth16 zk-SNARK');
+          }, 2500);
+        } else {
+          genZkBtn.textContent = i18nText('demo.generateProof', 'Generate Groth16 zk-SNARK');
+        }
+      });
+    }
   }
 
   function updateZKPreview(generated = false) {
     const score = acuitySlider ? acuitySlider.value : '20';
-    const isValid = parseInt(score) <= 40;
+    const isValid = parseInt(score, 10) <= 40;
     const proofHex = generated ? '0x98f21a007b82f10d9e4a8b71...' : '0xPREPARED_ZK_PROOF_BYTES';
     const zkContract = ContractRegistry.get('zk_verifier');
 
@@ -1084,79 +1591,75 @@ function initAISimulator() {
   const previewAiCode = document.getElementById('preview-ai-code');
 
   if (testAiBtn) {
-    testAiBtn.closest('form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
+    const form = testAiBtn.closest('form');
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
         const status = aiStatusSelect ? aiStatusSelect.value : 'healthy';
-
-        testAiBtn.textContent = '🤖 Evaluating Diagnostic Oracles...';
-        if (window.showGlobalSpinner) window.showGlobalSpinner('Evaluating Diagnostic Oracles...');
-
-        setTimeout(() => {
-          try {
-            if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-            testAiBtn.textContent = 'Execute Diagnostic Check';
-
-            if (status === 'timeout') {
-              if (previewAiCode) {
-                previewAiCode.textContent = `[AI_INTEGRATION] Primary Provider "AI_Vision_Alpha" TIMEOUT (500ms Exceeded).
-      const status = aiStatusSelect ? aiStatusSelect.value : 'healthy';
-      setButtonLoading(testAiBtn, true, 'Evaluating Diagnostic Oracles...');
-
-      const aiContract = ContractRegistry.get('ai_integration');
-      const result = await SorobanRPC.invoke(
-        'ai-diagnostic',
-        { status },
-        {
-          delay: 1800,
-          pendingMsg: `Transaction Pending: AI oracle cross-contract call on [ai_integration] (${truncateMiddle(aiContract, 6, 6)})...`,
-          successMsg: 'Diagnostic Complete — AI Oracle Response Confirmed',
-          errorMsg: 'AI Oracle Call Failed',
-          simulateFailure: status === 'timeout',
+        setButtonLoading(
+          testAiBtn,
+          true,
+          i18nText('demo.aiLoading', 'Evaluating Diagnostic Oracles...')
+        );
+        if (window.showGlobalSpinner) {
+          window.showGlobalSpinner(i18nText('demo.aiLoading', 'Evaluating Diagnostic Oracles...'));
         }
-      );
 
-      if (status === 'timeout') {
-        if (previewAiCode) {
-          previewAiCode.textContent = `[AI_INTEGRATION] Primary Provider "AI_Vision_Alpha" TIMEOUT (500ms Exceeded).
+        const aiContract = ContractRegistry.get('ai_integration');
+        try {
+          await SorobanRPC.invoke(
+            'ai-diagnostic',
+            { status },
+            {
+              delay: 1800,
+              pendingMsg: `Transaction Pending: AI oracle cross-contract call on [ai_integration] (${truncateMiddle(aiContract, 6, 6)})...`,
+              successMsg: i18nText(
+                'demo.aiSuccess',
+                'Diagnostic Complete — AI Oracle Response Confirmed'
+              ),
+              errorMsg: i18nText('demo.aiError', 'AI Oracle Call Failed'),
+              simulateFailure: status === 'timeout',
+            }
+          );
+        } catch (err) {
+          if (window.showErrorFeedback) {
+            window.showErrorFeedback(
+              i18nText('demo.aiError', 'AI Oracle Call Failed') +
+                ': ' +
+                (err.message || String(err))
+            );
+          }
+        } finally {
+          setButtonLoading(testAiBtn, false);
+          if (window.hideGlobalSpinner) window.hideGlobalSpinner();
+        }
+
+        if (status === 'timeout') {
+          if (previewAiCode) {
+            previewAiCode.textContent = `[AI_INTEGRATION] Primary Provider "AI_Vision_Alpha" TIMEOUT (500ms Exceeded).
 [FAILOVER_TRIGGERED] Executing contracts/ai_integration::rotate_provider()
 [PROVIDER_ROTATION] Degrading "AI_Vision_Alpha" Weight: 100 -> 0 (Status: Paused)
 [SECONDARY_PROMOTED] Activated Secondary Oracle: "AI_Vision_Beta" (Weight: 90)
 [DIAGNOSTIC_RESULT] Analysis Complete via Backup Node.
 [EVENT_EMITTED] ProviderRotated(Primary: "AI_Vision_Beta", Reason: SLA_Timeout)`;
-              }
-            } else {
-              if (previewAiCode) {
-                previewAiCode.textContent = `[AI_INTEGRATION] Primary Provider Active: "AI_Vision_Alpha" (Weight: 100)
-        }
-      } else {
-        if (previewAiCode) {
+          }
+          ToastSystem.warning(
+            i18nText(
+              'demo.aiPartial',
+              'Partial failure: Primary oracle timed out, but failover succeeded.'
+            )
+          );
+        } else if (previewAiCode) {
           previewAiCode.textContent = `[AI_INTEGRATION] Primary Provider Active: "AI_Vision_Alpha" (Weight: 100)
 [ORACLE_CALL] Processing Retinal Scan CID: ipfs://QmX9z82...
 [DIAGNOSTIC_RESULT] Diagnostics Confirmed: No Diabetic Retinopathy Detected.
 [LATENCY] Response Time: 42ms (Within 100ms SLA Window)
 [EVENT_EMITTED] ProviderStatusChecked(Active, Weight: 100)`;
-              }
-            }
-          } catch (innerErr) {
-            if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-            testAiBtn.textContent = 'Execute Diagnostic Check';
-            if (window.showErrorFeedback) window.showErrorFeedback('RPC Error: Failed to process AI oracle response.');
-          }
-        }, 600);
-      } catch (err) {
-        if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-        testAiBtn.textContent = 'Execute Diagnostic Check';
-        if (window.showErrorFeedback) window.showErrorFeedback('RPC Error: ' + (err.message || 'Unknown error during AI oracle evaluation.'));
         }
-      }
 
-      setButtonLoading(testAiBtn, false);
-
-      if (result.status === 'error' && result.isPartialFailure) {
-        ToastSystem.warning('Partial failure: Primary oracle timed out, but failover succeeded.');
-      }
-    });
+        testAiBtn.textContent = i18nText('demo.simulateDiagnostic', 'Simulate Diagnostic Request');
+      });
+    }
   }
 }
 
@@ -1169,49 +1672,57 @@ function initFHIRSimulator() {
   const previewFhirCode = document.getElementById('preview-fhir-code');
 
   if (convertFhirBtn) {
-    convertFhirBtn.closest('form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
+    const form = convertFhirBtn.closest('form');
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
         const type = fhirTypeSelect ? fhirTypeSelect.value : 'refraction';
-
-        convertFhirBtn.textContent = '🏥 Mapping to FHIR v4 JSON...';
-        if (window.showGlobalSpinner) window.showGlobalSpinner('Mapping to FHIR v4 JSON...');
-
-        setTimeout(() => {
-          try {
-            if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-            convertFhirBtn.textContent = 'Generate FHIR v4 Payload';
-            const fhirEffectiveDate =
-              typeof window !== 'undefined' && window.RetinaXUtils && window.RetinaXUtils.formatFHIRDate
-                ? window.RetinaXUtils.formatFHIRDate(new Date())
-                : '2026-08-06T23:45:00Z';
-
-            if (type === 'iop') {
-              if (previewFhirCode) {
-                previewFhirCode.textContent = `{
-      const type = fhirTypeSelect ? fhirTypeSelect.value : 'refraction';
-      setButtonLoading(convertFhirBtn, true, 'Mapping to FHIR v4 JSON...');
-
-      const fhirContract = ContractRegistry.get('fhir');
-      const result = await SorobanRPC.invoke(
-        'fhir-convert',
-        { type },
-        {
-          delay: 1000,
-          pendingMsg: `Transaction Pending: FHIR v4 converter on [fhir] (${truncateMiddle(fhirContract, 6, 6)})...`,
-          successMsg: 'FHIR v4 Payload Generated — Contract Response Confirmed',
-          errorMsg: 'FHIR Conversion Failed',
+        setButtonLoading(
+          convertFhirBtn,
+          true,
+          i18nText('demo.fhirLoading', 'Mapping to FHIR v4 JSON...')
+        );
+        if (window.showGlobalSpinner) {
+          window.showGlobalSpinner(i18nText('demo.fhirLoading', 'Mapping to FHIR v4 JSON...'));
         }
-      );
 
-      const fhirEffectiveDate =
-        typeof window !== 'undefined' && window.RetinaXUtils && window.RetinaXUtils.formatFHIRDate
-          ? window.RetinaXUtils.formatFHIRDate(new Date())
-          : '2026-08-06T23:45:00Z';
+        const fhirContract = ContractRegistry.get('fhir');
+        let result = null;
+        try {
+          result = await SorobanRPC.invoke(
+            'fhir-convert',
+            { type },
+            {
+              delay: 1000,
+              pendingMsg: `Transaction Pending: FHIR v4 converter on [fhir] (${truncateMiddle(fhirContract, 6, 6)})...`,
+              successMsg: i18nText(
+                'demo.fhirSuccess',
+                'FHIR v4 Payload Generated — Contract Response Confirmed'
+              ),
+              errorMsg: i18nText('demo.fhirError', 'FHIR Conversion Failed'),
+            }
+          );
+        } catch (err) {
+          if (window.showErrorFeedback) {
+            window.showErrorFeedback(
+              i18nText('demo.fhirError', 'FHIR Conversion Failed') +
+                ': ' +
+                (err.message || String(err))
+            );
+          }
+        } finally {
+          setButtonLoading(convertFhirBtn, false);
+          if (window.hideGlobalSpinner) window.hideGlobalSpinner();
+        }
 
-      if (type === 'iop') {
-        if (previewFhirCode) {
-          previewFhirCode.textContent = `{
+        const fhirEffectiveDate =
+          typeof window !== 'undefined' && window.RetinaXUtils && window.RetinaXUtils.formatFHIRDate
+            ? window.RetinaXUtils.formatFHIRDate(new Date())
+            : '2026-08-06T23:45:00Z';
+
+        if (type === 'iop') {
+          if (previewFhirCode) {
+            previewFhirCode.textContent = `{
   "resourceType": "Observation",
   "status": "final",
   "code": {
@@ -1229,13 +1740,8 @@ function initFHIRSimulator() {
   },
   "effectiveDateTime": "${fhirEffectiveDate}"
 }`;
-              }
-            } else {
-              if (previewFhirCode) {
-                previewFhirCode.textContent = `{
-        }
-      } else {
-        if (previewFhirCode) {
+          }
+        } else if (previewFhirCode) {
           previewFhirCode.textContent = `{
   "resourceType": "DiagnosticReport",
   "status": "final",
@@ -1250,30 +1756,18 @@ function initFHIRSimulator() {
   "conclusion": "Normal refraction. Prescription: Right Eye -1.25 SPH, Left Eye -1.00 SPH",
   "effectiveDateTime": "${fhirEffectiveDate}"
 }`;
-              }
-            }
-          } catch (innerErr) {
-            if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-            convertFhirBtn.textContent = 'Generate FHIR v4 Payload';
-            if (window.showErrorFeedback) window.showErrorFeedback('RPC Error: Failed to process FHIR conversion response.');
-          }
-        }, 500);
-      } catch (err) {
-        if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-        convertFhirBtn.textContent = 'Generate FHIR v4 Payload';
-        if (window.showErrorFeedback) window.showErrorFeedback('RPC Error: ' + (err.message || 'Unknown error during FHIR conversion.'));
         }
-      }
 
-      setButtonLoading(convertFhirBtn, false);
-
-      if (result.status === 'success') {
-        convertFhirBtn.textContent = '✅ Mapped to FHIR v4!';
-        setTimeout(() => {
-          convertFhirBtn.textContent = 'Map to FHIR v4 JSON';
-        }, 2500);
-      }
-    });
+        if (result && result.status === 'success') {
+          convertFhirBtn.textContent = i18nText('demo.fhirMapped', '✅ Mapped to FHIR v4!');
+          window.setTimeout(() => {
+            convertFhirBtn.textContent = i18nText('demo.generateFhir', 'Generate FHIR v4 Payload');
+          }, 2500);
+        } else {
+          convertFhirBtn.textContent = i18nText('demo.generateFhir', 'Generate FHIR v4 Payload');
+        }
+      });
+    }
   }
 }
 
@@ -1289,112 +1783,100 @@ function initDataFetchSimulator() {
   const fetchStatusIndicator = document.getElementById('fetch-status-indicator');
 
   if (fetchBtn) {
-    fetchBtn.closest('form').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      try {
-        // 1. Hide idle and result, show placeholder
+    const form = fetchBtn.closest('form');
+    if (form) {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
         if (fetchIdle) fetchIdle.style.display = 'none';
         if (fetchResult) fetchResult.style.display = 'none';
         if (fetchPlaceholder) fetchPlaceholder.style.display = 'flex';
-      // 1. Hide idle and result, show placeholder
-      if (fetchIdle) fetchIdle.style.display = 'none';
-      if (fetchResult) fetchResult.style.display = 'none';
-      if (fetchPlaceholder) fetchPlaceholder.style.display = 'flex';
 
-      setButtonLoading(fetchBtn, true, 'Fetching from IPFS...');
+        setButtonLoading(fetchBtn, true, i18nText('demo.fetchLoading', 'Fetching from IPFS...'));
+        if (window.showGlobalSpinner) {
+          window.showGlobalSpinner(i18nText('demo.fetchLoading', 'Fetching from IPFS...'));
+        }
+        if (fetchStatusLabel) {
+          fetchStatusLabel.textContent = i18nText(
+            'demo.fetchProgress',
+            'DATA_RETRIEVAL IN_PROGRESS'
+          );
+        }
+        if (fetchStatusIndicator) {
+          fetchStatusIndicator.textContent = i18nText('demo.fetchCid', 'FETCHING_CID');
+        }
 
-        fetchBtn.textContent = 'Fetching from IPFS...';
-        fetchBtn.disabled = true;
-        fetchBtn.style.opacity = '0.7';
-        if (window.showGlobalSpinner) window.showGlobalSpinner('Fetching from IPFS...');
-
-        if (fetchStatusLabel) fetchStatusLabel.textContent = 'DATA_RETRIEVAL IN_PROGRESS';
-        if (fetchStatusIndicator) fetchStatusIndicator.textContent = 'FETCHING_CID';
-
-        // 2. Simulate network delay (e.g. 2.5 seconds)
-        setTimeout(() => {
-          try {
-            if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-            // 3. Hide placeholder, show result
-            if (fetchPlaceholder) fetchPlaceholder.style.display = 'none';
-            if (fetchResult) fetchResult.style.display = 'block';
-
-            fetchBtn.textContent = 'Fetch Clinical Data';
-            fetchBtn.disabled = false;
-            fetchBtn.style.opacity = '1';
-
-            if (fetchStatusLabel) fetchStatusLabel.textContent = 'DATA_RETRIEVAL SUCCESS';
-            if (fetchStatusIndicator) fetchStatusIndicator.textContent = 'DECRYPTED_PAYLOAD';
-
-            if (typeof gsap !== 'undefined' && fetchResult) {
-              gsap.fromTo(
-                fetchResult,
-                { opacity: 0, y: 10 },
-                { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }
-              );
+        const visionContract = ContractRegistry.get('vision_records');
+        let result = null;
+        try {
+          result = await SorobanRPC.invoke(
+            'data-fetch',
+            {},
+            {
+              delay: 2500,
+              pendingMsg: `Transaction Pending: Fetching encrypted data from [vision_records] (${truncateMiddle(visionContract, 6, 6)})...`,
+              successMsg: i18nText(
+                'demo.fetchSuccess',
+                'Clinical Data Retrieved — Decryption Complete'
+              ),
+              errorMsg: i18nText('demo.fetchError', 'Data Fetch Failed'),
+              failureRate: 0.1,
             }
-          } catch (innerErr) {
-            if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-            fetchBtn.textContent = 'Fetch Clinical Data';
-            fetchBtn.disabled = false;
-            fetchBtn.style.opacity = '1';
-            if (fetchPlaceholder) fetchPlaceholder.style.display = 'none';
-            if (fetchIdle) fetchIdle.style.display = 'block';
-            if (window.showErrorFeedback) window.showErrorFeedback('RPC Error: Failed to process data fetch response.');
+          );
+        } catch (err) {
+          if (window.showErrorFeedback) {
+            window.showErrorFeedback(
+              i18nText('demo.fetchError', 'Data Fetch Failed') + ': ' + (err.message || String(err))
+            );
           }
-        }, 2500);
-      } catch (err) {
-        if (window.hideGlobalSpinner) window.hideGlobalSpinner();
-        fetchBtn.textContent = 'Fetch Clinical Data';
-        fetchBtn.disabled = false;
-        fetchBtn.style.opacity = '1';
-        if (window.showErrorFeedback) window.showErrorFeedback('RPC Error: ' + (err.message || 'Unknown error during data fetch.'));
-      // 2. Route data fetch via SorobanRPC and ContractRegistry
-      const visionContract = ContractRegistry.get('vision_records');
-      const result = await SorobanRPC.invoke(
-        'data-fetch',
-        {},
-        {
-          delay: 2500,
-          pendingMsg: `Transaction Pending: Fetching encrypted data from [vision_records] (${truncateMiddle(visionContract, 6, 6)})...`,
-          successMsg: 'Clinical Data Retrieved — Decryption Complete',
-          errorMsg: 'Data Fetch Failed',
-          failureRate: 0.1,
+        } finally {
+          setButtonLoading(fetchBtn, false);
+          if (window.hideGlobalSpinner) window.hideGlobalSpinner();
         }
-      );
 
-      setButtonLoading(fetchBtn, false);
-
-      if (result.status === 'success') {
-        // 3. Hide placeholder, show result
-        if (fetchPlaceholder) fetchPlaceholder.style.display = 'none';
-        if (fetchResult) fetchResult.style.display = 'block';
-
-        if (fetchStatusLabel) fetchStatusLabel.textContent = 'DATA_RETRIEVAL SUCCESS';
-        if (fetchStatusIndicator) fetchStatusIndicator.textContent = 'DECRYPTED_PAYLOAD';
-
-        if (typeof gsap !== 'undefined' && fetchResult) {
-          gsap.fromTo(
-            fetchResult,
-            { opacity: 0, y: 10 },
-            { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }
-          );
+        if (result && result.status === 'success') {
+          if (fetchPlaceholder) fetchPlaceholder.style.display = 'none';
+          if (fetchResult) fetchResult.style.display = 'block';
+          if (fetchStatusLabel) {
+            fetchStatusLabel.textContent = i18nText(
+              'demo.fetchSuccessStatus',
+              'DATA_RETRIEVAL SUCCESS'
+            );
+          }
+          if (fetchStatusIndicator) {
+            fetchStatusIndicator.textContent = i18nText('demo.fetchDecrypted', 'DECRYPTED_PAYLOAD');
+          }
+          if (typeof gsap !== 'undefined' && fetchResult) {
+            gsap.fromTo(
+              fetchResult,
+              { opacity: 0, y: 10 },
+              { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }
+            );
+          }
+        } else {
+          if (fetchPlaceholder) fetchPlaceholder.style.display = 'none';
+          if (fetchIdle) fetchIdle.style.display = 'block';
+          if (fetchStatusLabel) {
+            fetchStatusLabel.textContent = i18nText(
+              'demo.fetchFailedStatus',
+              'DATA_RETRIEVAL FAILED'
+            );
+          }
+          if (fetchStatusIndicator) {
+            fetchStatusIndicator.textContent = i18nText('demo.fetchRetry', 'RETRY_AVAILABLE');
+          }
+          if (result && result.isPartialFailure) {
+            ToastSystem.warning(
+              i18nText(
+                'demo.fetchPartial',
+                'Partial data retrieved: Some records may be incomplete. Retry recommended.'
+              )
+            );
+          }
         }
-      } else {
-        // Handle partial failure gracefully
-        if (fetchPlaceholder) fetchPlaceholder.style.display = 'none';
-        if (fetchIdle) fetchIdle.style.display = 'block';
 
-        if (fetchStatusLabel) fetchStatusLabel.textContent = 'DATA_RETRIEVAL FAILED';
-        if (fetchStatusIndicator) fetchStatusIndicator.textContent = 'RETRY_AVAILABLE';
-
-        if (result.isPartialFailure) {
-          ToastSystem.warning(
-            'Partial data retrieved: Some records may be incomplete. Retry recommended.'
-          );
-        }
-      }
-    });
+        fetchBtn.textContent = i18nText('demo.fetchButton', 'Fetch Clinical Data');
+      });
+    }
   }
 }
 
@@ -1496,21 +1978,36 @@ class ModalDialog extends ModalBase {
     if (!overlay) return;
 
     if (this.open) {
+      this.previousActiveElement =
+        typeof document !== 'undefined' && document.activeElement ? document.activeElement : null;
       overlay.classList.add('active');
       document.body.style.overflow = 'hidden';
       document.addEventListener('keydown', this.handleKeydown);
       this.dispatchEvent(new CustomEvent('modal-open', { bubbles: true, composed: true }));
+      const closeBtn = this.querySelector('.modal-dialog-close-btn');
+      if (closeBtn && typeof closeBtn.focus === 'function') closeBtn.focus();
     } else {
       overlay.classList.remove('active');
       document.body.style.overflow = '';
       document.removeEventListener('keydown', this.handleKeydown);
       this.dispatchEvent(new CustomEvent('modal-close', { bubbles: true, composed: true }));
+      if (this.previousActiveElement && typeof this.previousActiveElement.focus === 'function') {
+        try {
+          this.previousActiveElement.focus();
+        } catch (_) {}
+      }
     }
   }
 
   handleKeydown(e) {
     if (e.key === 'Escape' && this.open && this.closable) {
       this.close();
+    } else if (e.key === 'Tab' && this.open) {
+      const card = this.querySelector('.modal-dialog-card') || this;
+      const AccordionModule = typeof window !== 'undefined' ? window.Accordion : null;
+      if (AccordionModule && typeof AccordionModule.trapFocus === 'function') {
+        AccordionModule.trapFocus(card, e);
+      }
     }
   }
 
@@ -1570,13 +2067,17 @@ function initModal() {
   const customModal = document.getElementById('connect-wallet-dialog');
   const btnConnect = document.getElementById('btn-connect-wallet');
   const btnClose = document.getElementById('modal-close-btn');
+  let modalPreviousActive = null;
 
   function openModal() {
+    modalPreviousActive =
+      typeof document !== 'undefined' && document.activeElement ? document.activeElement : null;
     if (customModal && typeof customModal.openModal === 'function') {
       customModal.openModal();
     } else if (modalOverlay) {
       modalOverlay.classList.add('active');
       document.body.style.overflow = 'hidden';
+      if (btnClose && typeof btnClose.focus === 'function') btnClose.focus();
     }
   }
 
@@ -1586,6 +2087,11 @@ function initModal() {
     } else if (modalOverlay) {
       modalOverlay.classList.remove('active');
       document.body.style.overflow = '';
+      if (modalPreviousActive && typeof modalPreviousActive.focus === 'function') {
+        try {
+          modalPreviousActive.focus();
+        } catch (_) {}
+      }
     }
   }
 
@@ -1597,9 +2103,7 @@ function initModal() {
 
     btnConnect.addEventListener('wallet-disconnect', (e) => {
       e.preventDefault();
-      if (btnConnect.connected) {
-        btnConnect.disconnect();
-      }
+      FreighterWallet.disconnect();
     });
   }
 
@@ -1618,8 +2122,126 @@ function initModal() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && modalOverlay && modalOverlay.classList.contains('active')) {
       closeModal();
+    } else if (e.key === 'Tab' && modalOverlay && modalOverlay.classList.contains('active')) {
+      const AccordionModule = typeof window !== 'undefined' ? window.Accordion : null;
+      if (AccordionModule && typeof AccordionModule.trapFocus === 'function') {
+        AccordionModule.trapFocus(modalOverlay, e);
+      }
     }
   });
+}
+
+/* ==========================================================================
+   Freighter Wallet UI (Issue #283)
+   Keeps the Connect Wallet button, network pill and wallet dialog in sync with FreighterWallet.
+   ========================================================================== */
+function initWallet() {
+  const button = document.getElementById('btn-connect-wallet');
+  const dialog = document.getElementById('connect-wallet-dialog');
+  const freighterOption = document.getElementById('wallet-option-freighter');
+  const albedoOption = document.getElementById('wallet-option-albedo');
+  const xbullOption = document.getElementById('wallet-option-xbull');
+  const installPrompt = document.getElementById('wallet-install-prompt');
+  const status = document.getElementById('wallet-status');
+  const networkSelect = document.getElementById('wallet-network-select');
+  const networkPill = document.querySelector('.network-pill');
+  const networkPillLabel = document.getElementById('network-pill-label');
+  let wasConnected = false;
+  let hadMismatch = false;
+
+  if (albedoOption) {
+    albedoOption.addEventListener('click', () => window.alert('Simulated: Connecting Albedo...'));
+  }
+  if (xbullOption) {
+    xbullOption.addEventListener('click', () => window.alert('Simulated: Connecting xBull...'));
+  }
+
+  function setStatus(message) {
+    if (!status) return;
+    status.textContent = message;
+    status.hidden = !message;
+  }
+
+  function render(state) {
+    const label = networkLabel(state.network);
+    const mismatch = i18nText(
+      'wallet.mismatch',
+      'Freighter is set to a different network. Switch it to {network} in the extension.',
+      { network: label }
+    );
+    if (networkSelect) networkSelect.value = state.network;
+    if (networkPillLabel) networkPillLabel.textContent = label;
+    if (networkPill) {
+      networkPill.setAttribute(
+        'aria-label',
+        i18nText('wallet.networkStatus', 'Network status: {network}', { network: label })
+      );
+    }
+    if (button) {
+      button.network = label;
+      if (state.connected) button.connect(state.address);
+      else if (button.connected) button.disconnect();
+    }
+    setStatus(state.networkMismatch ? mismatch : '');
+
+    if (state.networkMismatch && !hadMismatch) ToastSystem.warning(mismatch);
+    if (wasConnected && !state.connected) {
+      ToastSystem.warning(i18nText('wallet.disconnected', 'Wallet disconnected'));
+    }
+    wasConnected = state.connected;
+    hadMismatch = state.networkMismatch;
+  }
+
+  // Shows the install prompt when the extension is missing.
+  async function checkFreighter() {
+    const installed = await FreighterWallet.isInstalled();
+    if (installPrompt) installPrompt.hidden = installed;
+    return installed;
+  }
+
+  async function connectFreighter() {
+    if (!(await checkFreighter())) return;
+    setStatus(i18nText('wallet.connecting', 'Approve the connection in Freighter...'));
+    if (button) button.setAttribute('loading', '');
+    try {
+      const address = await FreighterWallet.connect();
+      ToastSystem.success(
+        i18nText('wallet.connectedAria', 'Wallet connected: {address}', {
+          address: truncateMiddle(address, 6, 4),
+        })
+      );
+      if (!FreighterWallet.hasNetworkMismatch() && dialog && dialog.closeModal) dialog.closeModal();
+    } catch (err) {
+      const reason = err.message || String(err);
+      setStatus(`${i18nText('wallet.connectFailed', 'Could not connect Freighter')}: ${reason}`);
+      if (window.showErrorFeedback) window.showErrorFeedback(reason);
+    } finally {
+      if (button) button.removeAttribute('loading');
+    }
+  }
+
+  const storedNetwork = readStoredNetwork();
+  if (storedNetwork) FreighterWallet.network = storedNetwork;
+  FreighterWallet.subscribe(render);
+  render(FreighterWallet.getState());
+
+  if (dialog) dialog.addEventListener('modal-open', checkFreighter);
+  if (freighterOption) {
+    freighterOption.addEventListener('click', connectFreighter);
+    freighterOption.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      connectFreighter();
+    });
+  }
+  if (networkSelect) {
+    networkSelect.addEventListener('change', (e) => {
+      FreighterWallet.setNetwork(e.target.value);
+      writeStoredNetwork(e.target.value);
+    });
+  }
+  // The i18n loader resets translated text, including the network pill, on language change.
+  document.addEventListener('retinax:languagechange', () => render(FreighterWallet.getState()));
 }
 
 /* ==========================================================================
@@ -1684,6 +2306,18 @@ if (typeof module !== 'undefined' && module.exports) {
     hideCCStatus,
     setButtonLoading,
     truncateMiddle,
+    initDemoTabs,
+    initRBACSimulator,
+    initZKSimulator,
+    initAISimulator,
+    initFHIRSimulator,
+    initDataFetchSimulator,
+    STELLAR_NETWORKS,
+    FreighterWallet,
+    SorobanClient,
+    AccessControlClient,
+    describeAccessControlError,
+    initWallet,
   };
 } else if (typeof window !== 'undefined') {
   window.RetinaX = Object.assign(window.RetinaX || {}, {
@@ -1698,5 +2332,17 @@ if (typeof module !== 'undefined' && module.exports) {
     hideCCStatus,
     setButtonLoading,
     truncateMiddle,
+    initDemoTabs,
+    initRBACSimulator,
+    initZKSimulator,
+    initAISimulator,
+    initFHIRSimulator,
+    initDataFetchSimulator,
+    STELLAR_NETWORKS,
+    FreighterWallet,
+    SorobanClient,
+    AccessControlClient,
+    describeAccessControlError,
+    initWallet,
   });
 }

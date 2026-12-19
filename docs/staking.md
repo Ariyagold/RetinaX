@@ -77,6 +77,59 @@ soroban contract invoke --id <CONTRACT_ID> --source default --network local \
 
 ---
 
+## Bonded slashing evidence (issue #460)
+
+The existing direct `slash(caller, validator, amount)` admin API remains supported for
+backwards compatibility. The new evidence path requires a separate governance
+decision before it performs a slash:
+
+1. Any authenticated reporter calls
+   `submit_evidence(reporter, validator, evidence_hash, requested_amount, bond)`.
+   The 32-byte digest identifies evidence retained off-chain; the contract does
+   not verify its contents. The reporter deposits a positive amount of the
+   configured stake token as a bond. Submission does **not** slash the validator.
+   A validator must have a positive stake at submission. The requested amount
+   must be positive.
+2. An authorized `ContractAdmin`-tier reviewer (including the configured
+   admin/governance executor) calls `confirm_evidence(caller, evidence_id)`
+   or `reject_evidence(caller, evidence_id)`. Both require authentication.
+   Confirmation invokes the existing `slash` mechanism atomically, returns
+   the bond to the reporter, and records the resulting `slash_id`. The actual
+   slash is capped at the validator's *current* stake, which may have changed
+   since submission. A slash against an empty stake fails without resolving
+   evidence or moving the bond.
+3. Rejection performs **no** slash and forfeits the reporter's bond to the
+   configured admin address, serving as the treasury recipient. This is the
+   current bond policy; governance should decide rejected claims carefully.
+   Each evidence ID can be resolved only once.
+4. Inspect the decision with `get_evidence(evidence_id)`. For a confirmed
+   entry, `get_evidence(id).slash_id` identifies the immutable slash record
+   used by the existing `file_appeal(validator, slash_id, requested_amount)`
+   and `resolve_appeal(caller, appeal_id, approved_amount)` lifecycle from #315.
+   An appeal may restore some or all of the actually slashed amount.
+
+**Trust boundary:** Only a privileged caller can confirm or reject, so
+untrusted reporters cannot slash validators. This does not replace the
+preexisting direct admin slash API or implement Governor proposal voting;
+governance must authorize its executor before it calls the privileged functions.
+Evidence authenticity and governance decision policy are deliberately off-chain.
+The bonded tokens are escrowed by the staking contract, excluded from
+`TOTAL_STAKED` and rewards.
+
+**Events:** `EVD_SUB` contains the submission ID, reporter, requested amount,
+bond and timestamp. `EVD_RES` includes the reviewer's address, confirmation
+flag, and appealable slash ID (zero for rejected evidence).
+
+**Errors:** `EvidenceNotFound` (23), `EvidenceNotPending` (24), and
+`EvidenceBondInvalid` (25) supplement existing initialization, pause,
+authorization, invalid-amount, and insufficient-balance errors.
+
+**Tests:** `cargo test -p staking test_evidence` exercises submission,
+bond escrow/refund/forfeiture, authorization, one-time resolution and the
+appeals link. Run `cargo test -p staking` for the full staking suite.
+
+---
+
 ## Public API
 
 ### `initialize`
@@ -231,6 +284,45 @@ All state changes emit typed on-chain events for indexers and front-ends.
 - A governance contract can query `get_staked` to determine voting power.
 - The timelock ensures vote-weight cannot be flash-staked and immediately withdrawn.
 - The admin can adjust `lock_period` to require longer commitment as the protocol matures.
+
+---
+
+## Delegated Staking
+
+A holder can delegate their stake to a registered **provider**. Delegated stake is
+still staked under the delegator's own balance, so it earns rewards pro rata like
+any other stake. The provider takes a commission from the delegated share of each
+reward claim.
+
+| Function | Who | Effect |
+|---|---|---|
+| `register_provider(provider, commission_bps)` | provider | Registers the provider, or updates its commission (0–10 000 bps). |
+| `delegate(delegator, provider, amount)` | delegator | Transfers `amount` in and records the delegation. Top-ups to the same provider accumulate. |
+| `undelegate(delegator, amount)` | delegator | Reduces the delegation. The tokens stay staked and can then be unstaked normally. |
+| `get_delegation(delegator)` | view | The delegation record: `provider`, `amount`, `index_snapshot`. |
+| `get_provider_commission(provider)` | view | The provider's commission in basis points. |
+| `get_delegated_total(provider)` | view | Total stake currently delegated to the provider. |
+
+### Rules
+
+- A delegator can delegate through one provider at a time. Delegating through a second provider returns `DelegationExists`.
+- Self-delegation is rejected.
+- Delegated stake is locked. `request_unstake` only accepts amounts above the delegated portion. Call `undelegate` first.
+- Commission is taken only from the delegated share of a claim. For a claim of `gross` by a delegator with `delegated` out of `staked`, the provider receives `gross * delegated / staked * commission_bps / 10000`. The rest goes to the delegator. The provider's commission is credited to its own earned balance and is claimed with `claim_rewards`.
+
+### Slashing propagation
+
+`slash(provider, amount)` splits the loss between the provider's own stake and its delegated stake in proportion to each. The delegated share is applied lazily. Each slash scales a per-provider index, and a delegator's record is brought up to date on their next action (`stake`, `request_unstake`, `claim_rewards`, `delegate` or `undelegate`). Until then, `get_delegation` returns the pre-slash amount.
+
+Known approximation: rewards accrued between a slash and the delegator's next action are computed on the pre-slash stake. The same applies to a provider's own stake, which is existing behaviour of `slash`.
+
+### Error codes
+
+| Code | Name | Meaning |
+|---|---|---|
+| 23 | `NotProvider` | The provider has not called `register_provider`. |
+| 24 | `DelegationNotFound` | `undelegate` called with no active delegation. |
+| 25 | `DelegationExists` | The delegator is already delegated through a different provider. |
 
 ---
 

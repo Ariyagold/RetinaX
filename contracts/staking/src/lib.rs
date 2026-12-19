@@ -1,4 +1,6 @@
 #![no_std]
+// Retain the existing Soroban event topics and payload layouts for deployed consumers.
+#![allow(deprecated)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod audit;
@@ -8,6 +10,12 @@ pub mod timelock;
 
 #[cfg(test)]
 mod test_slash;
+
+#[cfg(test)]
+mod test_appeal;
+
+#[cfg(test)]
+mod test_evidence;
 
 extern crate alloc;
 use alloc::string::ToString;
@@ -60,6 +68,26 @@ const USER_EARNED: Symbol = symbol_short!("ERND");
 // Used by the Governor DAO to compute the time-weighted loyalty multiplier.
 const USER_SINCE: Symbol = symbol_short!("SINCE");
 
+// Slash recovery / appeals
+const SLASH_CTR: Symbol = symbol_short!("SLSH_CTR");
+const SLASH_REC: Symbol = symbol_short!("SLSH_REC");
+const APPEAL_CTR: Symbol = symbol_short!("APL_CTR");
+const APPEAL: Symbol = symbol_short!("APPEAL");
+const EVIDENCE_CTR: Symbol = symbol_short!("EVD_CTR");
+const EVIDENCE: Symbol = symbol_short!("EVIDENCE");
+
+// Delegated staking. A delegator's stake sits in their own balance; DEL_REC
+// records which provider it is delegated through. Provider slashes are applied
+// lazily through a per-provider index scaled by DELEG_INDEX_SCALE.
+const DEL_REC: Symbol = symbol_short!("DEL_REC");
+const PROV_CFG: Symbol = symbol_short!("PROV_CFG");
+const PROV_TOT: Symbol = symbol_short!("PROV_TOT");
+const PROV_IDX: Symbol = symbol_short!("PROV_IDX");
+/// Starting value of a provider's slash index.
+const DELEG_INDEX_SCALE: i128 = 1_000_000_000;
+/// Basis-point denominator (10 000 = 100 %).
+const MAX_BPS: u32 = 10_000;
+
 // ── Contract errors ──────────────────────────────────────────────────────────
 
 #[soroban_sdk::contracterror]
@@ -82,6 +110,15 @@ pub enum ContractError {
     MultisigError = 14,
     Paused = 15,
     SlippageExceeded = 16,
+    AppealNotFound = 17,
+    AppealAlreadyExists = 18,
+    AppealNotPending = 19,
+    SlashRecordNotFound = 20,
+    RecoveryExceedsSlash = 21,
+    AppealAmountInvalid = 22,
+    EvidenceNotFound = 23,
+    EvidenceNotPending = 24,
+    EvidenceBondInvalid = 25,
 }
 
 // ── Public-facing types (re-exported for test consumers) ─────────────────────
@@ -94,7 +131,83 @@ pub struct StakerInfo {
     pub pending_rewards: i128,
 }
 
+/// Immutable record of a slash event, created every time `slash` succeeds.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct SlashRecord {
+    pub id: u64,
+    pub validator: Address,
+    pub slashed_by: Address,
+    pub amount: i128,
+    pub timestamp: u64,
+}
+
+/// Lifecycle status of a slash-recovery appeal.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AppealStatus {
+    /// Filed, awaiting governance resolution.
+    Pending,
+    /// Governance approved recovery of `approved_amount`.
+    Approved,
+    /// Governance rejected the appeal; no recovery.
+    Rejected,
+}
+
+/// A slashed validator's appeal for partial or full recovery.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct SlashAppeal {
+    pub id: u64,
+    pub validator: Address,
+    pub slash_id: u64,
+    /// Amount the validator asks to recover (≤ original slash amount).
+    pub requested_amount: i128,
+    /// Amount governance actually approved (0 if rejected).
+    pub approved_amount: i128,
+    pub status: AppealStatus,
+    pub filed_at: u64,
+    pub resolved_at: u64,
+}
+
+/// Review status for a bonded slashing evidence submission.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EvidenceStatus {
+    Pending,
+    Confirmed,
+    Rejected,
+}
+
+/// An independently reviewable allegation, linked to a slash if confirmed.
+/// Evidence bytes live off-chain; `evidence_hash` identifies their digest.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct SlashEvidence {
+    pub id: u64,
+    pub reporter: Address,
+    pub validator: Address,
+    pub evidence_hash: BytesN<32>,
+    pub requested_amount: i128,
+    pub bond: i128,
+    pub status: EvidenceStatus,
+    /// Zero until confirmed; thereafter points to an appealable SlashRecord.
+    pub slash_id: u64,
+    pub submitted_at: u64,
+    pub resolved_at: u64,
+}
+
 // ── Contract ─────────────────────────────────────────────────────────────────
+
+/// A delegator's stake delegated through a provider.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct Delegation {
+    pub provider: Address,
+    pub amount: i128,
+    /// Provider slash index at the delegator's last sync.
+    pub index_snapshot: i128,
+}
 
 #[contract]
 pub struct StakingContract;
@@ -276,7 +389,7 @@ impl StakingContract {
         if amount <= 0 {
             return Err(ContractError::InvalidInput);
         }
-        if min_share_bps < 0 || min_share_bps > 10_000 {
+        if !(0..=10_000).contains(&min_share_bps) {
             return Err(ContractError::InvalidInput);
         }
 
@@ -367,16 +480,27 @@ impl StakingContract {
         // 1. Flush rewards before reducing stake.
         Self::update_reward(&env, &staker);
 
-        // 2. Verify the user has enough staked.
+        Self::sync_delegation(&env, &staker);
+
+        // 2. Verify the user has enough free (non-delegated) stake.
         let user_stake_key = (USER_STAKE, staker.clone());
         let prev_stake: i128 = env.storage().persistent().get(&user_stake_key).unwrap_or(0);
-        if prev_stake < amount {
+        let locked = Self::delegated_amount(&env, &staker);
+        if prev_stake.saturating_sub(locked) < amount {
             return Err(ContractError::InsufficientBalance);
         }
 
         // 3. Reduce staked balance and global total.
         let new_stake = prev_stake.saturating_sub(amount);
         env.storage().persistent().set(&user_stake_key, &new_stake);
+
+        // Fully exiting ends continuous staking, so the loyalty clock resets.
+        // Partial unstakes keep the original first-stake timestamp.
+        if new_stake == 0 {
+            env.storage()
+                .persistent()
+                .remove(&(USER_SINCE, staker.clone()));
+        }
 
         let prev_total: i128 = env.storage().instance().get(&TOTAL_STAKED).unwrap_or(0);
         let new_total = prev_total.saturating_sub(amount);
@@ -474,8 +598,9 @@ impl StakingContract {
         Self::require_initialized(&env)?;
         staker.require_auth();
 
-        // 1. Sync the accumulator.
+        // 1. Sync the accumulator and any slash on the staker's provider.
         Self::update_reward(&env, &staker);
+        Self::sync_delegation(&env, &staker);
 
         // 2. Read and reset the user's earned balance.
         let earned_key = (USER_EARNED, staker.clone());
@@ -486,6 +611,10 @@ impl StakingContract {
             return Ok(0);
         }
 
+        // A delegator's provider takes its commission out of this claim.
+        let commission = Self::take_delegation_commission(&env, &staker, earned);
+        let net = earned.saturating_sub(commission);
+
         env.storage().persistent().set(&earned_key, &0i128);
 
         // 3. Transfer reward tokens to the staker.
@@ -494,23 +623,25 @@ impl StakingContract {
             .instance()
             .get(&REWARD_TOKEN)
             .ok_or(ContractError::NotInitialized)?;
-        token::Client::new(&env, &reward_token).transfer(
-            &env.current_contract_address(),
-            &staker,
-            &earned,
-        );
+        if net > 0 {
+            token::Client::new(&env, &reward_token).transfer(
+                &env.current_contract_address(),
+                &staker,
+                &net,
+            );
+        }
 
-        events::publish_reward_claimed(&env, staker.clone(), earned);
+        events::publish_reward_claimed(&env, staker.clone(), net);
 
         audit::AuditManager::log_event(
             &env,
             staker,
             "staking.claim",
-            soroban_sdk::String::from_str(&env, &earned.to_string()),
+            soroban_sdk::String::from_str(&env, &net.to_string()),
             "ok",
         );
 
-        Ok(earned)
+        Ok(net)
     }
 
     // ── View functions ───────────────────────────────────────────────────────
@@ -1042,21 +1173,49 @@ impl StakingContract {
 
         let user_stake_key = (USER_STAKE, validator.clone());
         let current_stake: i128 = env.storage().persistent().get(&user_stake_key).unwrap_or(0);
+        let delegated = Self::delegated_total(&env, &validator);
+        let effective = current_stake.saturating_add(delegated);
 
-        if current_stake <= 0 {
+        if effective <= 0 {
             return Err(ContractError::InsufficientBalance);
         }
 
-        // Cap the slash at the validator's entire balance.
-        let slash_amount = amount.min(current_stake);
-        let new_validator_stake = current_stake.saturating_sub(slash_amount);
+        // Cap the slash at the validator's own stake plus the stake delegated to it.
+        let slash_amount = amount.min(effective);
+        // Delegated stake takes its pro rata share; the rest comes from the validator's own stake.
+        let delegated_loss = slash_amount.saturating_mul(delegated) / effective;
+        let own_loss = slash_amount.saturating_sub(delegated_loss);
+        let new_validator_stake = current_stake.saturating_sub(own_loss);
         env.storage()
             .persistent()
             .set(&user_stake_key, &new_validator_stake);
+        if delegated > 0 {
+            Self::apply_delegation_slash(&env, &validator, delegated, delegated_loss);
+        }
 
         let prev_total: i128 = env.storage().instance().get(&TOTAL_STAKED).unwrap_or(0);
         let new_total = prev_total.saturating_sub(slash_amount);
         env.storage().instance().set(&TOTAL_STAKED, &new_total);
+
+        // Record an immutable slash history entry so the validator can appeal
+        // against a specific slash event.
+        let slash_id: u64 = env
+            .storage()
+            .instance()
+            .get(&SLASH_CTR)
+            .unwrap_or(0u64)
+            .saturating_add(1);
+        env.storage().instance().set(&SLASH_CTR, &slash_id);
+        let slash_record = SlashRecord {
+            id: slash_id,
+            validator: validator.clone(),
+            slashed_by: caller.clone(),
+            amount: slash_amount,
+            timestamp: env.ledger().timestamp(),
+        };
+        env.storage()
+            .persistent()
+            .set(&(SLASH_REC, slash_id), &slash_record);
 
         events::publish_slashed(
             &env,
@@ -1076,6 +1235,350 @@ impl StakingContract {
         );
 
         Ok(slash_amount)
+    }
+
+    // ── Bonded slashing evidence ────────────────────────────────────────────
+
+    /// Submit an allegation for governance review. Any authenticated address
+    /// may deposit a positive bond in the staking token. No slash occurs yet.
+    /// The digest commits to evidence stored outside this contract.
+    pub fn submit_evidence(
+        env: Env,
+        reporter: Address,
+        validator: Address,
+        evidence_hash: BytesN<32>,
+        requested_amount: i128,
+        bond: i128,
+    ) -> Result<u64, ContractError> {
+        Self::require_not_paused(&env)?;
+        Self::require_initialized(&env)?;
+        reporter.require_auth();
+
+        if requested_amount <= 0 {
+            return Err(ContractError::InvalidInput);
+        }
+        if bond <= 0 {
+            return Err(ContractError::EvidenceBondInvalid);
+        }
+        let current_stake: i128 = env
+            .storage()
+            .persistent()
+            .get(&(USER_STAKE, validator.clone()))
+            .unwrap_or(0);
+        if current_stake <= 0 {
+            return Err(ContractError::InsufficientBalance);
+        }
+
+        let id = env
+            .storage()
+            .instance()
+            .get::<_, u64>(&EVIDENCE_CTR)
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or(ContractError::InvalidInput)?;
+        let stake_token: Address = env.storage().instance().get(&STAKE_TOKEN).unwrap();
+        token::Client::new(&env, &stake_token).transfer(
+            &reporter,
+            &env.current_contract_address(),
+            &bond,
+        );
+
+        let evidence = SlashEvidence {
+            id,
+            reporter: reporter.clone(),
+            validator,
+            evidence_hash,
+            requested_amount,
+            bond,
+            status: EvidenceStatus::Pending,
+            slash_id: 0,
+            submitted_at: env.ledger().timestamp(),
+            resolved_at: 0,
+        };
+        env.storage().instance().set(&EVIDENCE_CTR, &id);
+        env.storage().persistent().set(&(EVIDENCE, id), &evidence);
+        events::publish_evidence_submitted(&env, id, reporter, evidence.requested_amount, bond);
+        Ok(id)
+    }
+
+    /// Confirm a pending allegation and perform the slash atomically. Only
+    /// authorized ContractAdmin-tier governance may confirm. The reporter's
+    /// bond is returned, and `slash_id` links to the existing appeals flow.
+    pub fn confirm_evidence(
+        env: Env,
+        caller: Address,
+        evidence_id: u64,
+    ) -> Result<u64, ContractError> {
+        Self::require_not_paused(&env)?;
+        Self::require_initialized(&env)?;
+        caller.require_auth();
+        Self::require_admin_tier(&env, &caller, &AdminTier::ContractAdmin, "confirm_evidence")?;
+
+        let mut evidence: SlashEvidence = env
+            .storage()
+            .persistent()
+            .get(&(EVIDENCE, evidence_id))
+            .ok_or(ContractError::EvidenceNotFound)?;
+        if evidence.status != EvidenceStatus::Pending {
+            return Err(ContractError::EvidenceNotPending);
+        }
+
+        // Reuse the existing slash accounting, record and event path. A
+        // failed slash rolls back the entire evidence confirmation.
+        Self::slash(
+            env.clone(),
+            caller.clone(),
+            evidence.validator.clone(),
+            evidence.requested_amount,
+        )?;
+        let slash_id: u64 = env.storage().instance().get(&SLASH_CTR).unwrap();
+        evidence.status = EvidenceStatus::Confirmed;
+        evidence.slash_id = slash_id;
+        evidence.resolved_at = env.ledger().timestamp();
+        env.storage().persistent().set(&(EVIDENCE, evidence_id), &evidence);
+
+        let stake_token: Address = env.storage().instance().get(&STAKE_TOKEN).unwrap();
+        token::Client::new(&env, &stake_token).transfer(
+            &env.current_contract_address(),
+            &evidence.reporter,
+            &evidence.bond,
+        );
+        events::publish_evidence_resolved(&env, evidence_id, caller, true, slash_id);
+        Ok(slash_id)
+    }
+
+    /// Reject a pending allegation without slashing. The rejected reporter's
+    /// bond is forfeited to the configured admin (governance treasury proxy).
+    pub fn reject_evidence(
+        env: Env,
+        caller: Address,
+        evidence_id: u64,
+    ) -> Result<(), ContractError> {
+        Self::require_not_paused(&env)?;
+        Self::require_initialized(&env)?;
+        caller.require_auth();
+        Self::require_admin_tier(&env, &caller, &AdminTier::ContractAdmin, "reject_evidence")?;
+
+        let mut evidence: SlashEvidence = env
+            .storage()
+            .persistent()
+            .get(&(EVIDENCE, evidence_id))
+            .ok_or(ContractError::EvidenceNotFound)?;
+        if evidence.status != EvidenceStatus::Pending {
+            return Err(ContractError::EvidenceNotPending);
+        }
+
+        evidence.status = EvidenceStatus::Rejected;
+        evidence.resolved_at = env.ledger().timestamp();
+        env.storage().persistent().set(&(EVIDENCE, evidence_id), &evidence);
+
+        let stake_token: Address = env.storage().instance().get(&STAKE_TOKEN).unwrap();
+        let admin: Address = env.storage().instance().get(&ADMIN).unwrap();
+        token::Client::new(&env, &stake_token).transfer(
+            &env.current_contract_address(),
+            &admin,
+            &evidence.bond,
+        );
+        events::publish_evidence_resolved(&env, evidence_id, caller, false, 0);
+        Ok(())
+    }
+
+    /// Inspect evidence status and the associated appealable slash ID.
+    pub fn get_evidence(env: Env, evidence_id: u64) -> Result<SlashEvidence, ContractError> {
+        env.storage()
+            .persistent()
+            .get(&(EVIDENCE, evidence_id))
+            .ok_or(ContractError::EvidenceNotFound)
+    }
+
+    // ── Slash recovery / appeals ────────────────────────────────────────────
+
+    /// File an appeal against a prior slash.
+    ///
+    /// Only the slashed validator may appeal, and only once per slash.
+    /// The appeal enters [`AppealStatus::Pending`] until governance resolves
+    /// it via [`resolve_appeal`].  `requested_amount` must be positive and
+    /// must not exceed the original slash amount.
+    pub fn file_appeal(
+        env: Env,
+        validator: Address,
+        slash_id: u64,
+        requested_amount: i128,
+    ) -> Result<u64, ContractError> {
+        Self::require_not_paused(&env)?;
+        Self::require_initialized(&env)?;
+        validator.require_auth();
+
+        if requested_amount <= 0 {
+            return Err(ContractError::AppealAmountInvalid);
+        }
+
+        let slash_record: SlashRecord = env
+            .storage()
+            .persistent()
+            .get(&(SLASH_REC, slash_id))
+            .ok_or(ContractError::SlashRecordNotFound)?;
+
+        if slash_record.validator != validator {
+            return Err(ContractError::Unauthorized);
+        }
+        if requested_amount > slash_record.amount {
+            return Err(ContractError::RecoveryExceedsSlash);
+        }
+
+        // One pending appeal per slash at a time.
+        let pending_key = (symbol_short!("APL_SL"), slash_id);
+        if env.storage().persistent().has(&pending_key) {
+            return Err(ContractError::AppealAlreadyExists);
+        }
+
+        let appeal_id: u64 = env
+            .storage()
+            .instance()
+            .get(&APPEAL_CTR)
+            .unwrap_or(0u64)
+            .saturating_add(1);
+        env.storage().instance().set(&APPEAL_CTR, &appeal_id);
+
+        let appeal = SlashAppeal {
+            id: appeal_id,
+            validator: validator.clone(),
+            slash_id,
+            requested_amount,
+            approved_amount: 0,
+            status: AppealStatus::Pending,
+            filed_at: env.ledger().timestamp(),
+            resolved_at: 0,
+        };
+        env.storage()
+            .persistent()
+            .set(&(APPEAL, appeal_id), &appeal);
+        env.storage().persistent().set(&pending_key, &true);
+
+        events::publish_appeal_filed(
+            &env,
+            appeal_id,
+            validator.clone(),
+            slash_id,
+            requested_amount,
+        );
+
+        audit::AuditManager::log_event(
+            &env,
+            validator,
+            "staking.appeal_filed",
+            soroban_sdk::String::from_str(&env, &appeal_id.to_string()),
+            "ok",
+        );
+
+        Ok(appeal_id)
+    }
+
+    /// Resolve a pending appeal as governance.
+    ///
+    /// `approved_amount == 0` rejects the appeal.  A positive value restores
+    /// that much stake to the validator (partial or full recovery, capped at
+    /// the originally slashed amount).  Only admin-tier callers (the Governor
+    /// DAO executes approved proposals through an admin/proposer address) may
+    /// resolve.
+    pub fn resolve_appeal(
+        env: Env,
+        caller: Address,
+        appeal_id: u64,
+        approved_amount: i128,
+    ) -> Result<(), ContractError> {
+        Self::require_not_paused(&env)?;
+        Self::require_initialized(&env)?;
+        caller.require_auth();
+        Self::require_admin_tier(&env, &caller, &AdminTier::ContractAdmin, "resolve_appeal")?;
+
+        if approved_amount < 0 {
+            return Err(ContractError::AppealAmountInvalid);
+        }
+
+        let mut appeal: SlashAppeal = env
+            .storage()
+            .persistent()
+            .get(&(APPEAL, appeal_id))
+            .ok_or(ContractError::AppealNotFound)?;
+
+        if appeal.status != AppealStatus::Pending {
+            return Err(ContractError::AppealNotPending);
+        }
+
+        let slash_record: SlashRecord = env
+            .storage()
+            .persistent()
+            .get(&(SLASH_REC, appeal.slash_id))
+            .ok_or(ContractError::SlashRecordNotFound)?;
+
+        if approved_amount > slash_record.amount {
+            return Err(ContractError::RecoveryExceedsSlash);
+        }
+
+        if approved_amount == 0 {
+            appeal.status = AppealStatus::Rejected;
+            appeal.approved_amount = 0;
+        } else {
+            // Restore stake: credit the validator and bump the global total.
+            let user_stake_key = (USER_STAKE, appeal.validator.clone());
+            let current: i128 = env.storage().persistent().get(&user_stake_key).unwrap_or(0);
+            env.storage()
+                .persistent()
+                .set(&user_stake_key, &current.saturating_add(approved_amount));
+
+            let prev_total: i128 = env.storage().instance().get(&TOTAL_STAKED).unwrap_or(0);
+            env.storage()
+                .instance()
+                .set(&TOTAL_STAKED, &prev_total.saturating_add(approved_amount));
+
+            appeal.status = AppealStatus::Approved;
+            appeal.approved_amount = approved_amount;
+        }
+        appeal.resolved_at = env.ledger().timestamp();
+
+        env.storage()
+            .persistent()
+            .set(&(APPEAL, appeal_id), &appeal);
+        // Clear the one-pending-appeal lock so future slashes can be appealed.
+        env.storage()
+            .persistent()
+            .remove(&(symbol_short!("APL_SL"), appeal.slash_id));
+
+        events::publish_appeal_resolved(
+            &env,
+            appeal_id,
+            appeal.validator.clone(),
+            appeal.slash_id,
+            approved_amount,
+            appeal.status.clone(),
+        );
+
+        audit::AuditManager::log_event(
+            &env,
+            caller,
+            "staking.appeal_resolved",
+            soroban_sdk::String::from_str(&env, &appeal_id.to_string()),
+            "ok",
+        );
+
+        Ok(())
+    }
+
+    /// Return a slash record by id.
+    pub fn get_slash_record(env: Env, slash_id: u64) -> Result<SlashRecord, ContractError> {
+        env.storage()
+            .persistent()
+            .get(&(SLASH_REC, slash_id))
+            .ok_or(ContractError::SlashRecordNotFound)
+    }
+
+    /// Return an appeal by id.
+    pub fn get_appeal(env: Env, appeal_id: u64) -> Result<SlashAppeal, ContractError> {
+        env.storage()
+            .persistent()
+            .get(&(APPEAL, appeal_id))
+            .ok_or(ContractError::AppealNotFound)
     }
 
     // ── Internal helpers ─────────────────────────────────────────────────────
@@ -1126,7 +1629,107 @@ impl StakingContract {
     /// Flush the global reward-per-token accumulator without touching any
     /// user-specific state.  Called at the start of every admin mutation that
     /// changes the emission rate.
-    fn update_global_reward(env: &Env) {
+    fn delegated_total(env: &Env, provider: &Address) -> i128 {
+        let key = (PROV_TOT, provider.clone());
+        env.storage().persistent().get(&key).unwrap_or(0)
+    }
+
+    fn delegated_amount(env: &Env, delegator: &Address) -> i128 {
+        let key = (DEL_REC, delegator.clone());
+        match env.storage().persistent().get::<_, Delegation>(&key) {
+            Some(record) => record.amount,
+            None => 0,
+        }
+    }
+
+    fn provider_index(env: &Env, provider: &Address) -> i128 {
+        let key = (PROV_IDX, provider.clone());
+        env.storage()
+            .persistent()
+            .get(&key)
+            .unwrap_or(DELEG_INDEX_SCALE)
+    }
+
+    /// Scale a provider's index after `loss` of its `delegated` stake was slashed.
+    fn apply_delegation_slash(env: &Env, provider: &Address, delegated: i128, loss: i128) {
+        let remaining = delegated.saturating_sub(loss);
+        let index = Self::provider_index(env, provider);
+        let new_index = index.saturating_mul(remaining) / delegated;
+        let store = env.storage().persistent();
+        store.set(&(PROV_IDX, provider.clone()), &new_index);
+        store.set(&(PROV_TOT, provider.clone()), &remaining);
+    }
+
+    /// Bring a delegator's record up to date with slashes applied to their provider.
+    ///
+    /// Slashes are applied lazily: each slash lowers the provider's index, and the
+    /// delegator's amount is scaled by the ratio of the current index to the index
+    /// at their last sync. The lost stake is removed from their own balance.
+    fn sync_delegation(env: &Env, delegator: &Address) {
+        let store = env.storage().persistent();
+        let record_key = (DEL_REC, delegator.clone());
+        let mut record: Delegation = match store.get(&record_key) {
+            Some(record) => record,
+            None => return,
+        };
+
+        let index = Self::provider_index(env, &record.provider);
+        if index == record.index_snapshot {
+            return;
+        }
+
+        // Flush rewards up to now at the stake they were earned on, then reduce it.
+        Self::update_reward(env, delegator);
+
+        let remaining = if record.index_snapshot > 0 {
+            record.amount.saturating_mul(index) / record.index_snapshot
+        } else {
+            0
+        };
+        let lost = record.amount.saturating_sub(remaining);
+
+        let stake_key = (USER_STAKE, delegator.clone());
+        let stake: i128 = store.get(&stake_key).unwrap_or(0);
+        store.set(&stake_key, &stake.saturating_sub(lost));
+
+        record.amount = remaining;
+        record.index_snapshot = index;
+        store.set(&record_key, &record);
+    }
+
+    /// Split a delegator's gross reward claim and credit the provider's commission.
+    ///
+    /// Only the delegated share of the delegator's stake pays commission. Returns
+    /// the commission taken, or 0 when there is no active delegation.
+    fn take_delegation_commission(env: &Env, delegator: &Address, gross: i128) -> i128 {
+        let store = env.storage().persistent();
+        let record: Delegation = match store.get(&(DEL_REC, delegator.clone())) {
+            Some(record) => record,
+            None => return 0,
+        };
+        let staked: i128 = store.get(&(USER_STAKE, delegator.clone())).unwrap_or(0);
+        if record.amount <= 0 || staked <= 0 {
+            return 0;
+        }
+
+        let commission_key = (PROV_CFG, record.provider.clone());
+        let bps: u32 = store.get(&commission_key).unwrap_or(0);
+        let delegated_share = gross.saturating_mul(record.amount) / staked;
+        let commission = delegated_share.saturating_mul(i128::from(bps)) / i128::from(MAX_BPS);
+        if commission <= 0 {
+            return 0;
+        }
+
+        // Credit the commission to the provider's earned balance.
+        Self::update_reward(env, &record.provider);
+        let earned_key = (USER_EARNED, record.provider.clone());
+        let provider_earned: i128 = store.get(&earned_key).unwrap_or(0);
+        store.set(&earned_key, &provider_earned.saturating_add(commission));
+
+        commission
+    }
+
+    fn update_global_reward(env: &Env) -> i128 {
         let total_staked: i128 = env.storage().instance().get(&TOTAL_STAKED).unwrap_or(0);
         let reward_rate: i128 = env.storage().instance().get(&REWARD_RATE).unwrap_or(0);
         let stored_rpt: i128 = env.storage().instance().get(&REWARD_PER_TOKEN).unwrap_or(0);
@@ -1140,6 +1743,7 @@ impl StakingContract {
 
         env.storage().instance().set(&REWARD_PER_TOKEN, &new_rpt);
         env.storage().instance().set(&LAST_UPDATE, &now);
+        new_rpt
     }
 
     /// Full per-user reward flush.
@@ -1148,9 +1752,7 @@ impl StakingContract {
     /// 2. Compute everything the user has earned since their last snapshot.
     /// 3. Store the updated snapshot so the user's next interaction starts fresh.
     fn update_reward(env: &Env, user: &Address) {
-        Self::update_global_reward(env);
-
-        let current_rpt: i128 = env.storage().instance().get(&REWARD_PER_TOKEN).unwrap_or(0);
+        let current_rpt = Self::update_global_reward(env);
 
         let staked: i128 = env
             .storage()
@@ -1176,6 +1778,178 @@ impl StakingContract {
         env.storage()
             .persistent()
             .set(&(USER_RPT_PAID, user.clone()), &current_rpt);
+    }
+
+    // ===== Delegated staking =====
+
+    /// Register as a provider, or update the commission of an existing provider.
+    ///
+    /// `commission_bps` is the provider's share of each delegator's reward claim,
+    /// in basis points (10 000 = 100 %).
+    pub fn register_provider(
+        env: Env,
+        provider: Address,
+        commission_bps: u32,
+    ) -> Result<(), ContractError> {
+        Self::require_not_paused(&env)?;
+        Self::require_initialized(&env)?;
+        provider.require_auth();
+
+        if commission_bps > MAX_BPS {
+            return Err(ContractError::InvalidInput);
+        }
+
+        let store = env.storage().persistent();
+        store.set(&(PROV_CFG, provider.clone()), &commission_bps);
+        env.events()
+            .publish((symbol_short!("PROV_REG"), provider), commission_bps);
+
+        Ok(())
+    }
+
+    /// Delegate `amount` stake tokens to a registered provider.
+    ///
+    /// The tokens are staked under the delegator's own balance, so they earn
+    /// rewards pro rata like any other stake. The provider's commission is taken
+    /// from those rewards when the delegator claims. A delegator can delegate
+    /// through one provider at a time; top-ups to the same provider are allowed.
+    pub fn delegate(
+        env: Env,
+        delegator: Address,
+        provider: Address,
+        amount: i128,
+    ) -> Result<(), ContractError> {
+        let _guard = common::ReentrancyGuard::new(&env);
+        Self::require_not_paused(&env)?;
+        Self::require_initialized(&env)?;
+        delegator.require_auth();
+
+        if amount <= 0 || delegator == provider {
+            return Err(ContractError::InvalidInput);
+        }
+
+        let store = env.storage().persistent();
+        if !store.has(&(PROV_CFG, provider.clone())) {
+            return Err(ContractError::NotProvider);
+        }
+        let record_key = (DEL_REC, delegator.clone());
+        if let Some(record) = store.get::<_, Delegation>(&record_key) {
+            if record.provider != provider {
+                return Err(ContractError::DelegationExists);
+            }
+        }
+
+        // A provider whose index reached zero was fully slashed and takes no new stake.
+        let index = Self::provider_index(&env, &provider);
+        if index <= 0 {
+            return Err(ContractError::InvalidInput);
+        }
+
+        // Flush rewards and any pending slash before the delegator's stake changes.
+        Self::update_reward(&env, &delegator);
+        Self::sync_delegation(&env, &delegator);
+
+        let stake_token: Address = env
+            .storage()
+            .instance()
+            .get(&STAKE_TOKEN)
+            .ok_or(ContractError::NotInitialized)?;
+        token::Client::new(&env, &stake_token).transfer(
+            &delegator,
+            env.current_contract_address(),
+            &amount,
+        );
+
+        let stake_key = (USER_STAKE, delegator.clone());
+        let prev_stake: i128 = store.get(&stake_key).unwrap_or(0);
+        store.set(&stake_key, &prev_stake.saturating_add(amount));
+
+        let instance = env.storage().instance();
+        let prev_total: i128 = instance.get(&TOTAL_STAKED).unwrap_or(0);
+        instance.set(&TOTAL_STAKED, &prev_total.saturating_add(amount));
+
+        // sync_delegation has already normalised any existing record to the current index.
+        let prev_delegated = Self::delegated_amount(&env, &delegator);
+        let record = Delegation {
+            provider: provider.clone(),
+            amount: prev_delegated.saturating_add(amount),
+            index_snapshot: index,
+        };
+        store.set(&record_key, &record);
+
+        let prov_key = (PROV_TOT, provider.clone());
+        let prov_total: i128 = store.get(&prov_key).unwrap_or(0);
+        store.set(&prov_key, &prov_total.saturating_add(amount));
+
+        let since_key = (USER_SINCE, delegator.clone());
+        if !store.has(&since_key) {
+            store.set(&since_key, &env.ledger().timestamp());
+        }
+
+        env.events()
+            .publish((symbol_short!("DELEG"), provider, delegator), amount);
+
+        Ok(())
+    }
+
+    /// Remove `amount` of delegated stake. The tokens stay in the delegator's
+    /// staked balance and can then be unstaked through the normal path.
+    pub fn undelegate(env: Env, delegator: Address, amount: i128) -> Result<(), ContractError> {
+        Self::require_not_paused(&env)?;
+        Self::require_initialized(&env)?;
+        delegator.require_auth();
+
+        if amount <= 0 {
+            return Err(ContractError::InvalidInput);
+        }
+
+        Self::sync_delegation(&env, &delegator);
+
+        let store = env.storage().persistent();
+        let record_key = (DEL_REC, delegator.clone());
+        let mut record: Delegation = match store.get(&record_key) {
+            Some(record) => record,
+            None => return Err(ContractError::DelegationNotFound),
+        };
+        if amount > record.amount {
+            return Err(ContractError::InsufficientBalance);
+        }
+
+        record.amount = record.amount.saturating_sub(amount);
+        if record.amount == 0 {
+            store.remove(&record_key);
+        } else {
+            store.set(&record_key, &record);
+        }
+
+        let prov_key = (PROV_TOT, record.provider.clone());
+        let prov_total: i128 = store.get(&prov_key).unwrap_or(0);
+        store.set(&prov_key, &prov_total.saturating_sub(amount));
+
+        env.events().publish(
+            (symbol_short!("UNDELEG"), record.provider, delegator),
+            amount,
+        );
+
+        Ok(())
+    }
+
+    /// Return a delegator's delegation record, if any.
+    ///
+    /// The amount reflects slashes applied up to the delegator's most recent
+    /// action on the contract (any stake, unstake, claim, delegate or undelegate).
+    pub fn get_delegation(env: Env, delegator: Address) -> Option<Delegation> {
+        env.storage().persistent().get(&(DEL_REC, delegator))
+    }
+
+    /// Return the commission (basis points) a provider has registered.
+    pub fn get_provider_commission(env: Env, provider: Address) -> Option<u32> {
+        env.storage().persistent().get(&(PROV_CFG, provider))
+    }
+
+    /// Return the total stake currently delegated to a provider.
+    pub fn get_delegated_total(env: Env, provider: Address) -> i128 {
+        Self::delegated_total(&env, &provider)
     }
 
     // ===== Two-Phase Commit Hooks =====
@@ -1439,3 +2213,6 @@ mod test_reward_multiplier;
 
 #[cfg(test)]
 mod test_slippage;
+
+#[cfg(test)]
+mod test_loyalty_age;

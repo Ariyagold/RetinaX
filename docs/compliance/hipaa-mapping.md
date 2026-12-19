@@ -148,6 +148,46 @@ pub fn log_access(
 }
 ```
 
+### Retention Requirement (45 CFR § 164.316(b)(2)(i))
+
+HIPAA requires audit documentation to be retained for **six years** from the
+date of its creation or the date when it was last in effect, whichever is
+later.
+
+**Implementation**: the audit crate models this with `RetentionPolicy`,
+whose `min_retention_secs` blocks compaction (deletion) of any entry until
+the six-year window has elapsed.  The verified retention window is:
+
+```rust
+// From contracts/audit/tests/hipaa_compliance_test.rs
+// Six 365-day years plus two leap-day allowances.
+pub const HIPAA_RETENTION_SECS: u64 = (6 * 365 + 2) * 86_400; // 189_388_800
+```
+
+**Enforcement**:
+
+```rust
+let mut log = MerkleLog::new(seg("hipaa"));
+log.set_retention(RetentionPolicy {
+    segment: seg("hipaa"),
+    min_retention_secs: HIPAA_RETENTION_SECS,
+    requires_witness_for_deletion: false,
+});
+
+// Deleting an entry before six years fails:
+// Err(AuditError::RetentionPolicyViolation { .. })
+log.compact(1, 1, created_at + HIPAA_RETENTION_SECS - 1, 0)?;
+
+// Deleting at or after the six-year boundary succeeds:
+log.compact(1, 1, created_at + HIPAA_RETENTION_SECS, 0)?;
+```
+
+**Verification tests**: `contracts/audit/tests/hipaa_compliance_test.rs`
+covers the full trail: every PHI access creates an entry (who/what/when/
+where), the hash chain and Merkle root make entries immutable and
+tamper-evident, and retention rejects premature deletion while permitting it
+after six years.
+
 ### Encryption Implementation
 
 **Data Protection Strategy**:
@@ -343,9 +383,9 @@ pub struct ComplianceThresholds {
 ## 📚 References
 
 ### Regulatory Documents
-- [HIPAA Privacy Rule](https://www.hhs.gov/hipaa/for-professionals/privacy/)
-- [HIPAA Security Rule](https://www.hhs.gov/hipaa/for-professionals/security/)
-- [Breach Notification Rule](https://www.hhs.gov/hipaa/for-professionals/breach-notification/)
+- [HIPAA Privacy Rule](https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E)
+- [HIPAA Security Rule](https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-C)
+- [Breach Notification Rule](https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-D)
 
 ### Implementation Guides
 - [HIPAA Compliance Guide](../compliance/architecture.md)
@@ -355,8 +395,8 @@ pub struct ComplianceThresholds {
 
 ### Technical References
 - [NIST Security Standards](https://csrc.nist.gov/)
-- [HHS Technical Guidance](https://www.hhs.gov/hipaa/for-professionals/security/guidance/)
-- [OCR Enforcement Rules](https://www.hhs.gov/hipaa/for-professionals/privacy/hipaa-enforcement/)
+- [NIST SP 800-66 Rev. 2 HIPAA Security Rule implementation guide](https://csrc.nist.gov/pubs/sp/800/66/r2/final)
+- [OCR Enforcement Rules](https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-160)
 
 ---
 

@@ -128,6 +128,12 @@ pub enum ContractError {
     LineageCycleDetected = 44,
     UserAlreadyExists = 45,
     InvalidPhase = 46,
+    /// The record is archived and hidden from non-admin reads.
+    RecordArchived = 47,
+    /// The record is not archived, so it cannot be restored.
+    RecordNotArchived = 48,
+    /// The record has expired according to its data class retention policy.
+    RecordExpired = 49,
 }
 
 impl ContractError {
@@ -150,6 +156,7 @@ impl ContractError {
             | ContractError::InvalidAppointmentTime
             | ContractError::InvalidAppointmentStatus
             | ContractError::InvalidPhase
+            | ContractError::RecordNotArchived
             | ContractError::AppointmentNotVerified
             | ContractError::MetaTxExpired => ErrorCategory::Validation,
             ContractError::VersionConflict | ContractError::ConflictQueued => {
@@ -168,7 +175,9 @@ impl ContractError {
             | ContractError::EmergencyAccessNotFound
             | ContractError::AppointmentNotFound
             | ContractError::LineageNodeNotFound
-            | ContractError::LineageAncestorMissing => ErrorCategory::NotFound,
+            | ContractError::LineageAncestorMissing
+            | ContractError::RecordArchived
+            | ContractError::RecordExpired => ErrorCategory::NotFound,
             ContractError::ProviderAlreadyRegistered
             | ContractError::UserAlreadyExists
             | ContractError::DuplicateRecord
@@ -209,6 +218,9 @@ impl ContractError {
             | ContractError::ProviderNotFound
             | ContractError::DuplicateRecord
             | ContractError::UserAlreadyExists
+            | ContractError::RecordArchived
+            | ContractError::RecordNotArchived
+            | ContractError::RecordExpired
             | ContractError::MetaTxExpired => ErrorSeverity::Low,
             ContractError::Unauthorized
             | ContractError::AccessDenied
@@ -262,6 +274,9 @@ impl ContractError {
             ContractError::AccessDenied => "Access denied to the requested resource",
             ContractError::Paused => "Contract operations are currently paused",
             ContractError::InvalidPhase => "Invalid phase for operation",
+            ContractError::RecordArchived => "Record is archived",
+            ContractError::RecordNotArchived => "Record is not archived",
+            ContractError::RecordExpired => "Record has expired per retention policy",
             ContractError::ProviderNotFound => "Provider not found in the system",
             ContractError::ProviderAlreadyRegistered => "Provider is already registered",
             ContractError::InvalidVerificationStatus => "Invalid verification status provided",

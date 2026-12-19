@@ -50,6 +50,8 @@ The contract defines the following key types:
     - Sets the admin and the **aggregator** address (an off-chain analytics service).
   - `get_admin()` / `get_aggregator()`:
     - Return current configuration.
+  - `set_min_cohort(kind, min_count)` / `get_min_cohort(kind)`:
+    - Admin-only configuration of the minimum cohort count required before `get_metric` or `get_trend` may publish aggregates for `kind` (returns `CohortTooSmall` when `min_count > 0` and `count < min_count`).
 
 - **Aggregation**
   - `record_metric(caller, kind, dims, count_delta, sum_delta)`:
@@ -135,3 +137,17 @@ These tests verify:
 - Metric accumulation for a given `MetricDimensions`
 - Trend generation across time buckets
 - Population metrics for the anonymous bucket
+
+## Differential-Privacy Parameters (#463)
+
+The noise applied to aggregates is configured by the admin with `set_dp_params(epsilon, sensitivity)`, and read with
+`get_dp_params() -> DpParams`. The defaults are `epsilon = 1` and `sensitivity = 10`, which are the values used before
+the parameters were configurable.
+
+- `epsilon` must be from 1 to 10. Zero would switch the noise off, so it is refused.
+- `sensitivity` must be from 1 to 1,000,000.
+- Anything outside these bounds fails with `InvalidInput`, and the previous values stay in force.
+- The noise is drawn uniformly from `[-b, b]`, where `b = sensitivity / epsilon` rounded down. A larger epsilon therefore
+  gives less noise. The draw is a bounded uniform sample rather than a true Laplace sample, because the on-chain
+  arithmetic cannot compute logarithms.
+- Each aggregate keeps the noise it was recorded with. Changing the parameters affects only later aggregates.

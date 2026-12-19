@@ -20,9 +20,21 @@ path = "tests/init_test.rs"
 name = "validation_test"
 path = "tests/validation_test.rs"
 
+[[test]]
+name = "quota_boundary_test"
+path = "tests/quota_boundary_test.rs"
+
+[[test]]
+name = "billing_rollover_test"
+path = "tests/billing_rollover_test.rs"
+
+[[test]]
+name = "usage_history_test"
+path = "tests/usage_history_test.rs"
+
 [dependencies]
 soroban-sdk = { workspace = true }
-teye-common = { path = "../common", package = "common" }
+retinax-common = { path = "../common", package = "common" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

@@ -73,7 +73,7 @@ fn hex_decode_and_xor(key: &[u8], hexstr: &str) -> Option<StdString> {
 
 #[cfg(not(any(test, feature = "std")))]
 mod soroban_impl {
-    use super::{hex_decode_and_xor, xor_and_hex_encode, StdString, StdVec};
+    use super::{hex_decode_and_xor, xor_and_hex_encode, StdVec};
     use soroban_sdk::{Bytes, Env, String};
     extern crate alloc;
 
@@ -136,10 +136,9 @@ mod soroban_impl {
     }
 }
 
-// ── Std/test implementation ─────────────────────────────────────────────────
+/// Allocation-backed keys used by the native utilities and WASM record storage.
 
-#[cfg(any(test, feature = "std"))]
-mod std_impl {
+pub mod memory {
     extern crate alloc;
     use self::alloc::collections::BTreeMap;
     use super::{hex_decode_and_xor, xor_and_hex_encode, StdString, StdVec};
@@ -230,9 +229,7 @@ mod std_impl {
                 }
             }
 
-            for b in &mut self.master {
-                *b = 0;
-            }
+            self.master.fill(0);
             self.master = new_master;
             audit.record(actor, "rotate_master_secure", "master_key", now);
         }
@@ -287,4 +284,4 @@ mod std_impl {
 pub use soroban_impl::{hex_to_bytes, KeyManager};
 
 #[cfg(any(test, feature = "std"))]
-pub use std_impl::{bytes_to_hex, hex_to_bytes, AuditEntry, AuditLog, DataKey, KeyManager};
+pub use memory::{bytes_to_hex, hex_to_bytes, AuditEntry, AuditLog, DataKey, KeyManager};

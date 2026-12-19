@@ -1,3 +1,6 @@
+#![allow(clippy::too_many_arguments)]
+#![allow(deprecated)]
+
 pub mod aggregation;
 pub mod differential_privacy;
 pub mod events;
@@ -11,7 +14,7 @@ use soroban_sdk::{
 };
 
 use crate::aggregation::Aggregator;
-use crate::differential_privacy::DifferentialPrivacy;
+use crate::differential_privacy::{DifferentialPrivacy, DEFAULT_EPSILON, DEFAULT_SENSITIVITY};
 use crate::homomorphic::{HomomorphicEngine, PaillierPrivateKey, PaillierPublicKey};
 
 // ── Storage keys ────────────────────────────────────────────────────────────────
@@ -22,6 +25,8 @@ const METRIC: Symbol = symbol_short!("METRIC");
 const PUB_KEY: Symbol = symbol_short!("PUB_KEY");
 const PRIV_KEY: Symbol = symbol_short!("PRIV_KEY");
 const DEP_VER: Symbol = symbol_short!("DEP_VER");
+const DP_PARAMS: Symbol = symbol_short!("DP_PRM");
+const MIN_COHORT: Symbol = symbol_short!("MIN_COH");
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -40,6 +45,14 @@ pub struct MetricValue {
     pub count: i128,
     pub sum: i128,
     pub version: u32,
+}
+
+/// Differential-privacy noise parameters (#463). See `set_dp_params` for the bounds.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DpParams {
+    pub epsilon: u32,
+    pub sensitivity: i128,
 }
 
 #[contracttype]
@@ -62,9 +75,11 @@ pub enum ContractError {
     TimelockNotMet = 5,
     SubmissionExpired = 6,
     InvalidInput = 7,
+    CohortTooSmall = 8,
 }
 
 #[contractclient(name = "MetricSourceClient")]
+#[allow(dead_code)]
 trait MetricSourceInterface {
     fn read_metric(env: Env, kind: Symbol, dims: MetricDimensions) -> MetricValue;
 }
@@ -187,6 +202,67 @@ impl AnalyticsContract {
         Ok(())
     }
 
+    /// The differential-privacy parameters applied to aggregates (#463). Defaults until an admin sets them.
+    pub fn get_dp_params(env: Env) -> DpParams {
+        env.storage()
+            .instance()
+            .get(&DP_PARAMS)
+            .unwrap_or(DpParams {
+                epsilon: DEFAULT_EPSILON,
+                sensitivity: DEFAULT_SENSITIVITY,
+            })
+    }
+
+    /// Admin-only: sets the noise parameters used for every later aggregate. Epsilon must be from 1 to 10 and
+    /// sensitivity from 1 to 1,000,000; anything else is `InvalidInput`.
+    /// Aggregates already stored keep the noise they were recorded with.
+    pub fn set_dp_params(env: Env, epsilon: u32, sensitivity: i128) -> Result<(), ContractError> {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&ADMIN)
+            .ok_or(ContractError::NotInitialized)?;
+        admin.require_auth();
+
+        if !DifferentialPrivacy::validate(epsilon, sensitivity) {
+            return Err(ContractError::InvalidInput);
+        }
+        env.storage().instance().set(
+            &DP_PARAMS,
+            &DpParams {
+                epsilon,
+                sensitivity,
+            },
+        );
+        env.events()
+            .publish((symbol_short!("DP_SET"), admin), (epsilon, sensitivity));
+        Ok(())
+    }
+
+    /// Minimum cohort size required to read aggregates for `kind` (#620). Defaults to 0 (disabled).
+    pub fn get_min_cohort(env: Env, kind: Symbol) -> i128 {
+        env.storage()
+            .instance()
+            .get(&(MIN_COHORT, kind))
+            .unwrap_or(0)
+    }
+
+    /// Admin-only: sets the minimum cohort count required before `get_metric` or `get_trend`
+    /// may publish aggregates for `kind` (#620).
+    pub fn set_min_cohort(env: Env, kind: Symbol, min_count: i128) -> Result<(), ContractError> {
+        let admin: Address = env
+            .storage()
+            .instance()
+            .get(&ADMIN)
+            .ok_or(ContractError::NotInitialized)?;
+        admin.require_auth();
+        if min_count < 0 {
+            return Err(ContractError::InvalidInput);
+        }
+        env.storage().instance().set(&(MIN_COHORT, kind), &min_count);
+        Ok(())
+    }
+
     pub fn get_admin(env: Env) -> Address {
         env.storage().instance().get(&ADMIN).unwrap()
     }
@@ -284,7 +360,9 @@ impl AnalyticsContract {
         let priv_key: PaillierPrivateKey = env.storage().instance().get(&PRIV_KEY).unwrap();
         let plaintext_sum = HomomorphicEngine::decrypt(&pub_key, &priv_key, agg_ciphertext);
 
-        let noisy_sum = DifferentialPrivacy::add_laplace_noise(&env, plaintext_sum, 1, 10);
+        let dp = Self::get_dp_params(env.clone());
+        let noisy_sum =
+            DifferentialPrivacy::add_laplace_noise(&env, plaintext_sum, dp.epsilon, dp.sensitivity);
         let count = ciphertexts.len() as i128;
 
         let key = (METRIC, kind.clone(), dims.clone());
@@ -347,22 +425,33 @@ impl AnalyticsContract {
         Self::aggregate_records(env, caller, kind, dims, ciphertexts)
     }
 
-    pub fn get_metric(env: Env, kind: Symbol, dims: MetricDimensions) -> MetricValue {
-        let key = (METRIC, kind, dims);
+    pub fn get_metric(
+        env: Env,
+        kind: Symbol,
+        dims: MetricDimensions,
+    ) -> Result<MetricValue, ContractError> {
+        let key = (METRIC, kind.clone(), dims);
         let stored: MetricValue = env.storage().persistent().get(&key).unwrap_or(MetricValue {
             count: 0,
             sum: 0,
             version: 0,
         });
 
-        if stored.version < Self::get_dep_ver(env.clone()) {
-            return MetricValue {
+        let metric = if stored.version < Self::get_dep_ver(env.clone()) {
+            MetricValue {
                 count: 0,
                 sum: 0,
                 version: 0,
-            };
+            }
+        } else {
+            stored
+        };
+
+        let min_count = Self::get_min_cohort(env, kind);
+        if min_count > 0 && metric.count < min_count {
+            return Err(ContractError::CohortTooSmall);
         }
-        stored
+        Ok(metric)
     }
 
     pub fn get_trend(
@@ -373,7 +462,7 @@ impl AnalyticsContract {
         condition: Option<Symbol>,
         start_bucket: u64,
         end_bucket: u64,
-    ) -> Vec<TrendPoint> {
+    ) -> Result<Vec<TrendPoint>, ContractError> {
         let mut out = Vec::new(&env);
         for bucket in start_bucket..=end_bucket {
             let dims = MetricDimensions {
@@ -384,9 +473,9 @@ impl AnalyticsContract {
             };
             out.push_back(TrendPoint {
                 time_bucket: bucket,
-                value: Self::get_metric(env.clone(), kind.clone(), dims),
+                value: Self::get_metric(env.clone(), kind.clone(), dims)?,
             });
         }
-        out
+        Ok(out)
     }
 }

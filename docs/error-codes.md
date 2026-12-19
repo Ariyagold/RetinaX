@@ -1,54 +1,137 @@
-# Error Codes
+# Contract Error Code Reference
 
-Standardised error codes used across all RetinaX contracts.
-Every contract re-exports `CommonError` from the `common` crate as `ContractError` so that error codes are identical everywhere.
+This document is the canonical reference for Soroban `#[contracterror]` enums in RetinaX.
+For handling and recovery behavior, see [Error Handling and Recovery](error-handling.md). For example negative-test scenarios, see [Error Handling and Negative Test Scenarios](error_scenarios.md).
 
-## Code Ranges
+## Shared `CommonError`
 
-| Range   | Category                       | Description                                   |
-|---------|--------------------------------|-----------------------------------------------|
-| 1 – 9   | Lifecycle / Initialisation     | Contract setup and one-time operations         |
-| 10 – 19 | Authentication & Authorisation | Caller identity and permission checks          |
-| 20 – 29 | Resource Not Found             | Requested entity does not exist in storage     |
-| 30 – 39 | Validation / Input             | Invalid parameters or malformed data           |
-| 40 – 49 | Contract State                 | Runtime state constraints (paused, locked, …)  |
-| 100+    | Contract-Specific              | Reserved for individual contract extensions    |
+All contracts that use `common::CommonError` share these codes:
 
-## Common Errors
+| Code | Variant |
+|---:|---|
+| 1 | `NotInitialized` |
+| 2 | `AlreadyInitialized` |
+| 10 | `AccessDenied` |
+| 20 | `UserNotFound` |
+| 21 | `RecordNotFound` |
+| 30 | `InvalidInput` |
+| 31 | `InvalidNonce` |
+| 32 | `NonceOverflow` |
+| 40 | `Paused` |
+| 50 | `InvalidChannelState` |
+| 51 | `InvalidSignature` |
+| 52 | `InvalidTransition` |
+| 53 | `ChallengePeriodActive` |
+| 54 | `AlreadySettled` |
 
-| Code | Variant              | When it is returned                                                                                   |
-|------|----------------------|-------------------------------------------------------------------------------------------------------|
-| 1    | `NotInitialized`     | A function that requires prior initialisation is called before `initialize()`.                        |
-| 2    | `AlreadyInitialized` | `initialize()` is called more than once on the same contract instance.                                |
-| 10   | `AccessDenied`       | The caller lacks the required role or permission (e.g. not admin, not record owner, expired grant).   |
-| 20   | `UserNotFound`       | The requested user address does not exist in contract storage.                                        |
-| 21   | `RecordNotFound`     | The requested record ID does not exist in contract storage.                                           |
-| 30   | `InvalidInput`       | One or more parameters are invalid (empty list, zero duration, malformed hash, etc.).                 |
-| 40   | `Paused`             | The contract is temporarily paused and cannot process the request.                                    |
+## Contract-Specific Error Enums
 
-## Migration Notes
+Contract-specific codes belong to their executing contract and should be matched using that contract's exported error type.
 
-### `Unauthorized` → `AccessDenied` (code 10)
+### Access Control
 
-Previous versions of `vision_records` defined two overlapping error variants:
-- `Unauthorized` (code 3) — caller is not allowed
-- `AccessDenied` (code 7) — caller is not allowed
+| Code | Variant |
+|---:|---|
+| 1 | `Unauthorized` |
+| 2 | `InvalidInput` |
+| 3 | `NotFound` |
+| 4 | `DelegationExpired` |
+| 5 | `Paused` |
+| 6 | `AlreadyExists` |
+| 7 | `AlreadyInitialized` |
+| 8 | `DelegationDepthExceeded` |
 
-These have been consolidated into a single `AccessDenied` (code **10**).
-Any off-chain code that matched on error code `3` or `7` should now match on `10`.
+### Clinical Records
 
-## Extending Errors
+| Code | Variant |
+|---:|---|
+| 1 | `AlreadyInitialized` |
+| 2 | `NotInitialized` |
+| 3 | `Unauthorized` |
+| 4 | `InvalidInput` |
+| 5 | `InvalidRecordType` |
+| 6 | `RecordNotFound` |
+| 7 | `InvalidPhase` |
+| 8 | `SessionExpired` |
+| 9 | `InsufficientAuthLevel` |
 
-Contracts that need domain-specific error codes should define them in their own `#[contracterror]` enum starting at code **100** to avoid collisions with the common set.
+### Vision Records
 
-```rust
-#[contracterror]
-#[derive(Clone, Debug, Eq, PartialEq, Copy)]
-#[repr(u32)]
-pub enum VisionError {
-    /// The emergency access window has expired.
-    EmergencyExpired = 100,
-    /// Maximum record limit per patient exceeded.
-    RecordLimitExceeded = 101,
-}
+| Code | Variant |
+|---:|---|
+| 1 | `NotInitialized` |
+| 2 | `AlreadyInitialized` |
+| 3 | `Unauthorized` |
+| 4 | `UserNotFound` |
+| 5 | `RecordNotFound` |
+| 6 | `InvalidInput` |
+| 7 | `AccessDenied` |
+| 8 | `Paused` |
+| 9 | `ProviderNotFound` |
+| 10 | `ProviderAlreadyRegistered` |
+| 11 | `InvalidVerificationStatus` |
+| 12 | `InvalidAddress` |
+| 13 | `InvalidTimestamp` |
+| 14 | `StorageError` |
+| 15 | `RateLimitExceeded` |
+| 16 | `ExpiredAccess` |
+| 17 | `InvalidRole` |
+| 18 | `InvalidPermission` |
+| 19 | `DelegationExpired` |
+| 20 | `InvalidDataHash` |
+| 21 | `DuplicateRecord` |
+| 22 | `InvalidRecordType` |
+| 23 | `ContractPaused` |
+| 24 | `InsufficientPermissions` |
+| 25 | `TransientFailure` |
+
+### Delegation (`DelegationError`)
+
+| Code | Variant |
+|---:|---|
+| 1 | `AlreadyInitialized` |
+| 2 | `TaskNotFound` |
+| 3 | `ExecutorNotRegistered` |
+| 4 | `TaskNotPending` |
+| 5 | `TaskNotAssigned` |
+| 6 | `NotAssignedExecutor` |
+| 7 | `DeadlinePassed` |
+| 8 | `TaskNotOverdue` |
+| 9 | `TaskFinalized` |
+| 10 | `InvalidCompletion` |
+
+### Governor (`ContractError`)
+
+| Code | Variant |
+|---:|---|
+| 1 | `NotInitialized` |
+| 2 | `AlreadyInitialized` |
+| 3 | `Unauthorized` |
+| 4 | `InvalidInput` |
+| 5 | `ProposalNotFound` |
+| 6 | `WrongPhase` |
+| 7 | `AlreadyCommitted` |
+| 8 | `AlreadyRevealed` |
+| 9 | `CommitmentMismatch` |
+| 10 | `NoCommitFound` |
+| 11 | `QuorumNotMet` |
+| 12 | `TimelockNotExpired` |
+| 13 | `VetoThresholdMet` |
+| 14 | `HasDelegated` |
+| 15 | `NotADelegate` |
+| 16 | `SelfDelegation` |
+| 17 | `InsufficientStake` |
+| 18 | `PhaseNotAdvanceable` |
+| 19 | `StakingUnavailable` |
+
+`StakingUnavailable` is returned when the configured staking contract is missing or a `get_staked` / `get_stake_age` call to it fails.
+
+### Other Contract Errors
+
+Other contract crates define their own `#[contracterror]` enums, including `audit`, `key_manager`, `staking`, `treasury`, `timelock`, `identity`, `zk_verifier`, `zk_voting`, `ai_integration`, `fhir`, `cross_chain`, `analytics`, `emr_bridge`, `vault`, `metering`, `orchestrator`, `events`, and `compliance`. Source enum declarations are the authoritative inventory while this reference is expanded; locate declarations with:
+
+```bash
+rg '#\[.*contracterror\]' contracts
 ```
+
+When a contract adds or changes an enum, update this reference in the same pull request.

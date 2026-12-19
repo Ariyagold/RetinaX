@@ -2,6 +2,7 @@
 name = "test-framework"
 version = "0.1.0"
 edition = "2021"
+license.workspace = true
 publish = false
 
 [lib]
@@ -16,6 +17,7 @@ proptest    = { version = "1" }
 
 [dev-dependencies]
 soroban-sdk = { version = "25.0.0", features = ["testutils"] }
+ai_integration = { path = "../contracts/ai_integration" }
 identity = { path = "../contracts/identity" }
 key_manager = { path = "../contracts/key_manager" }
 vision_records = { path = "../contracts/vision_records" }
@@ -24,6 +26,10 @@ access_control = { path = "../contracts/access_control" }
 [[test]]
 name = "cross_contract_integration"
 path = "tests/integration/cross_contract.rs"
+
+[[test]]
+name = "storage_collision_tests"
+path = "tests/storage_collision_tests.rs"
 
 [[test]]
 name = "access_control_integration"

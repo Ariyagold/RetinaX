@@ -141,6 +141,8 @@ pub enum AccessAction {
     RevokeAccess = 5,
     EmergencyAccess = 6,
     Query = 7,
+    Archive = 8,
+    Restore = 9,
 }
 
 /// Result of an access attempt
@@ -162,7 +164,9 @@ pub struct AuditEntry {
     pub id: u64,
     pub timestamp: u64,
     pub actor: Address,         // Who performed the action
-    pub patient: Address,       // Patient whose record was accessed
+    /// Patient whose record was accessed. `None` when no patient is known,
+    /// e.g. a read of a record ID that does not exist.
+    pub patient: Option<Address>,
     pub record_id: Option<u64>, // Record ID if applicable
     pub action: AccessAction,
     pub result: AccessResult,
@@ -200,10 +204,12 @@ pub fn add_audit_entry(env: &Env, entry: &AuditEntry) {
     env.storage().persistent().set(&user_key, &true);
     extend_ttl_audit_user_key(env, &user_key);
 
-    // Index by patient for quick lookup
-    let patient_key = (AUDIT_PATIENT, entry.patient.clone(), entry.id);
-    env.storage().persistent().set(&patient_key, &true);
-    extend_ttl_audit_patient_key(env, &patient_key);
+    // Index by patient for quick lookup, only when a patient is known
+    if let Some(patient) = &entry.patient {
+        let patient_key = (AUDIT_PATIENT, patient.clone(), entry.id);
+        env.storage().persistent().set(&patient_key, &true);
+        extend_ttl_audit_patient_key(env, &patient_key);
+    }
 }
 
 /// Retrieves an audit entry by ID
@@ -347,11 +353,14 @@ pub fn get_recent_audit_log(env: &Env, limit: u64) -> soroban_sdk::Vec<AuditEntr
     entries
 }
 
-/// Helper function to create an audit entry
+/// Helper function to create an audit entry.
+///
+/// `patient` accepts an `Address` or an `Option<Address>`; pass `None` when the
+/// event has no known patient.
 pub fn create_audit_entry(
     env: &Env,
     actor: Address,
-    patient: Address,
+    patient: impl Into<Option<Address>>,
     record_id: Option<u64>,
     action: AccessAction,
     result: AccessResult,
@@ -362,7 +371,7 @@ pub fn create_audit_entry(
         id,
         timestamp: env.ledger().timestamp(),
         actor,
-        patient,
+        patient: patient.into(),
         record_id,
         action,
         result,

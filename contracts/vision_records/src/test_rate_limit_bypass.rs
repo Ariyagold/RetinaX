@@ -2,12 +2,16 @@
 
 use crate::{
     rate_limit::{
-        check_rate_limit, get_rate_limit_count, get_rate_limit_window, has_rate_limit_bypass,
-        set_rate_limit_bypass, set_rate_limit_config, RateLimitConfig,
+        check_rate_limit, get_all_rate_limit_configs, get_rate_limit_bypass_addresses,
+        get_rate_limit_count, get_rate_limit_window, has_rate_limit_bypass, set_rate_limit_bypass,
+        set_rate_limit_config, RateLimitConfig, MAX_BYPASS_ADDRESSES, MAX_CONFIGURED_OPERATIONS,
     },
     VisionRecordsContract,
 };
-use soroban_sdk::{testutils::{Address as _, Ledger as _}, Address, Env, String};
+use soroban_sdk::{
+    testutils::{Address as _, Ledger as _},
+    Address, Env, String,
+};
 
 fn setup_test() -> (Env, Address) {
     let env = Env::default();
@@ -49,7 +53,10 @@ fn test_burst_requests_at_rate_limit_exact_boundary() {
 
         // 4th request must be rejected at boundary
         let res4 = check_rate_limit(&env, &user, &op);
-        assert!(!res4.0, "4th request exceeding max_requests must be rejected");
+        assert!(
+            !res4.0,
+            "4th request exceeding max_requests must be rejected"
+        );
         assert_eq!(res4.1, 3, "Count must remain saturated at limit");
     });
 }
@@ -90,7 +97,10 @@ fn test_rate_limit_bypass_and_revocation() {
         let res2 = check_rate_limit(&env, &provider, &op);
         assert!(res2.0);
         let res3 = check_rate_limit(&env, &provider, &op);
-        assert!(!res3.0, "Provider must be rate limited after bypass revocation");
+        assert!(
+            !res3.0,
+            "Provider must be rate limited after bypass revocation"
+        );
     });
 }
 
@@ -268,5 +278,111 @@ fn test_rate_limit_timestamp_manipulation() {
         assert!(rollover.0);
         assert_eq!(rollover.1, 1);
         assert_eq!(get_rate_limit_window(&env, &user, &op), 5100);
+    });
+}
+
+#[test]
+fn test_bypass_index_tracks_grants_and_removals() {
+    let (env, contract_id) = setup_test();
+    env.as_contract(&contract_id, || {
+        let a = Address::generate(&env);
+        let b = Address::generate(&env);
+        assert_eq!(get_rate_limit_bypass_addresses(&env).len(), 0);
+
+        assert!(set_rate_limit_bypass(&env, &a, true));
+        assert!(set_rate_limit_bypass(&env, &b, true));
+        assert!(set_rate_limit_bypass(&env, &a, true)); // idempotent
+        let listed = get_rate_limit_bypass_addresses(&env);
+        assert_eq!(listed.len(), 2);
+        assert!(listed.contains(&a) && listed.contains(&b));
+
+        set_rate_limit_bypass(&env, &a, false);
+        let listed = get_rate_limit_bypass_addresses(&env);
+        assert_eq!(listed.len(), 1);
+        assert!(listed.contains(&b));
+
+        // Revoking an address that never had a grant is a no-op.
+        set_rate_limit_bypass(&env, &Address::generate(&env), false);
+        assert_eq!(get_rate_limit_bypass_addresses(&env).len(), 1);
+    });
+}
+
+#[test]
+fn test_bypass_index_is_bounded() {
+    let (env, contract_id) = setup_test();
+    // Each grant runs in its own invocation, as it would on-chain.
+    let grant = |addr: &Address, on: bool| {
+        env.as_contract(&contract_id, || set_rate_limit_bypass(&env, addr, on))
+    };
+    let first = Address::generate(&env);
+    assert!(grant(&first, true));
+    for _ in 1..MAX_BYPASS_ADDRESSES {
+        assert!(grant(&Address::generate(&env), true));
+    }
+    let overflow = Address::generate(&env);
+    assert!(!grant(&overflow, true));
+    env.as_contract(&contract_id, || {
+        assert!(!has_rate_limit_bypass(&env, &overflow));
+        assert_eq!(
+            get_rate_limit_bypass_addresses(&env).len(),
+            MAX_BYPASS_ADDRESSES
+        );
+    });
+
+    // Revoking frees a slot.
+    assert!(grant(&first, false));
+    assert!(grant(&overflow, true));
+}
+
+#[test]
+fn test_all_configs_include_custom_operations_and_updates() {
+    let (env, contract_id) = setup_test();
+    env.as_contract(&contract_id, || {
+        assert_eq!(get_all_rate_limit_configs(&env).len(), 0);
+
+        let custom = String::from_str(&env, "exam_upload");
+        for max_requests in [3u32, 7u32] {
+            assert!(set_rate_limit_config(
+                &env,
+                &RateLimitConfig {
+                    max_requests,
+                    window_seconds: 60,
+                    operation: custom.clone(),
+                },
+            ));
+        }
+        let configs = get_all_rate_limit_configs(&env);
+        assert_eq!(configs.len(), 1, "update must not duplicate the operation");
+        let cfg = configs.get(0).unwrap();
+        assert_eq!(cfg.operation, custom);
+        assert_eq!(cfg.max_requests, 7);
+    });
+}
+
+#[test]
+fn test_config_index_is_bounded() {
+    let (env, contract_id) = setup_test();
+    let set = |name: &str| {
+        env.as_contract(&contract_id, || {
+            set_rate_limit_config(
+                &env,
+                &RateLimitConfig {
+                    max_requests: 1,
+                    window_seconds: 60,
+                    operation: String::from_str(&env, name),
+                },
+            )
+        })
+    };
+    for i in 0..MAX_CONFIGURED_OPERATIONS {
+        assert!(set(&alloc::format!("op_{i}")));
+    }
+    assert!(!set("one_too_many"));
+    assert!(set("op_0")); // an existing operation stays updatable
+    env.as_contract(&contract_id, || {
+        assert_eq!(
+            get_all_rate_limit_configs(&env).len(),
+            MAX_CONFIGURED_OPERATIONS
+        );
     });
 }

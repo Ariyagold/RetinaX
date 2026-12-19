@@ -1,5 +1,8 @@
-use soroban_sdk::{testutils::{Address as _, Ledger as _}, Env};
-use teye_delegation::{DelegationContract, DelegationContractClient};
+use soroban_sdk::{
+    testutils::{Address as _, Ledger as _},
+    Env,
+};
+use retinax_delegation::{DelegationContract, DelegationContractClient};
 
 #[test]
 fn test_expiration() {
