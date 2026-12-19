@@ -46,15 +46,19 @@ use teye_common::{
 /// Re-export the contract-specific error type at the crate root.
 pub use errors::ContractError;
 
-/// Re-export provider types needed by other modules (e.g. events).
-pub use provider::VerificationStatus;
+/// Re-export provider types needed by other modules (e.g. events) and the
+/// public client API.
+pub use provider::{Certification, License, Location, Provider, VerificationStatus};
 
 /// Re-export error helpers used throughout the contract.
 pub use errors::{create_error_context, log_error};
 
 /// Re-export types from submodules used directly in the contract impl.
 pub use audit::{AccessAction, AccessResult};
-pub use emergency::{EmergencyAccess, EmergencyAuditEntry, EmergencyCondition, EmergencyStatus};
+pub use emergency::{
+    EmergencyAccess, EmergencyAccessReport, EmergencyAuditEntry, EmergencyCondition,
+    EmergencyStatus,
+};
 pub use examination::{
     EyeExamination, IntraocularPressure, OptFundusPhotography, OptRetinalImaging, OptVisualField,
     SlitLampFindings, VisualAcuity,
@@ -967,6 +971,213 @@ impl VisionRecordsContract {
                 Err(ContractError::UserNotFound)
             }
         }
+    }
+
+    /// Registers a new healthcare provider in the system.
+    /// Requires the caller to have ManageUsers permission.
+    /// Returns the provider ID assigned to the new provider.
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_provider(
+        env: Env,
+        caller: Address,
+        provider: Address,
+        name: String,
+        licenses: Vec<License>,
+        specialties: Vec<String>,
+        certifications: Vec<Certification>,
+        locations: Vec<Location>,
+    ) -> Result<u64, ContractError> {
+        caller.require_auth();
+
+        if !rbac::has_permission(&env, &caller, &Permission::ManageUsers) {
+            return Self::unauthorized(
+                &env,
+                &caller,
+                "register_provider",
+                "permission:ManageUsers",
+            );
+        }
+
+        if provider::get_provider(&env, &provider).is_some() {
+            let resource_id = String::from_str(&env, "register_provider");
+            let context = create_error_context(
+                &env,
+                ContractError::ProviderAlreadyRegistered,
+                Some(caller.clone()),
+                Some(resource_id.clone()),
+            );
+            log_error(
+                &env,
+                ContractError::ProviderAlreadyRegistered,
+                Some(caller),
+                Some(resource_id),
+                None,
+            );
+            events::publish_error(
+                &env,
+                ContractError::ProviderAlreadyRegistered as u32,
+                context,
+            );
+            return Err(ContractError::ProviderAlreadyRegistered);
+        }
+
+        let provider_id = provider::increment_provider_counter(&env);
+        provider::add_provider_id(&env, provider_id, &provider);
+
+        let provider_data = Provider {
+            address: provider.clone(),
+            name: name.clone(),
+            licenses,
+            specialties: specialties.clone(),
+            certifications,
+            locations,
+            verification_status: VerificationStatus::Pending,
+            registered_at: env.ledger().timestamp(),
+            verified_at: None,
+            verified_by: None,
+            is_active: true,
+        };
+
+        provider::set_provider(&env, &provider_data);
+
+        for specialty in specialties.iter() {
+            provider::add_provider_to_specialty_index(&env, &specialty, &provider);
+        }
+
+        events::publish_provider_registered(&env, provider, name, provider_id);
+
+        Ok(provider_id)
+    }
+
+    /// Verifies or updates the verification status of a provider.
+    /// Requires the caller to have ManageUsers permission.
+    /// Cannot set status to Pending.
+    pub fn verify_provider(
+        env: Env,
+        caller: Address,
+        provider: Address,
+        status: VerificationStatus,
+    ) -> Result<(), ContractError> {
+        caller.require_auth();
+
+        if !rbac::has_permission(&env, &caller, &Permission::ManageUsers) {
+            return Self::unauthorized(&env, &caller, "verify_provider", "permission:ManageUsers");
+        }
+
+        let mut provider_data =
+            provider::get_provider(&env, &provider).ok_or(ContractError::ProviderNotFound)?;
+
+        if status == VerificationStatus::Pending {
+            return Err(ContractError::InvalidVerificationStatus);
+        }
+
+        provider_data.verification_status = status.clone();
+        provider_data.verified_at = Some(env.ledger().timestamp());
+        provider_data.verified_by = Some(caller.clone());
+
+        // Status index is updated automatically in set_provider
+        provider::set_provider(&env, &provider_data);
+
+        events::publish_provider_verified(&env, provider, caller, status);
+
+        Ok(())
+    }
+
+    /// Updates provider information including name, licenses, specialties, certifications, and locations.
+    /// The provider can update their own information, or users with ManageUsers permission can update any provider.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_provider(
+        env: Env,
+        caller: Address,
+        provider: Address,
+        name: Option<String>,
+        licenses: Option<Vec<License>>,
+        specialties: Option<Vec<String>>,
+        certifications: Option<Vec<Certification>>,
+        locations: Option<Vec<Location>>,
+    ) -> Result<(), ContractError> {
+        caller.require_auth();
+
+        if caller != provider && !rbac::has_permission(&env, &caller, &Permission::ManageUsers) {
+            return Err(ContractError::Unauthorized);
+        }
+
+        let mut provider_data =
+            provider::get_provider(&env, &provider).ok_or(ContractError::ProviderNotFound)?;
+
+        if let Some(new_name) = name {
+            provider_data.name = new_name;
+        }
+
+        if let Some(new_licenses) = licenses {
+            provider_data.licenses = new_licenses;
+        }
+
+        if let Some(new_specialties) = specialties {
+            for old_specialty in provider_data.specialties.iter() {
+                provider::remove_provider_from_specialty_index(&env, &old_specialty, &provider);
+            }
+            provider_data.specialties = new_specialties.clone();
+            for specialty in new_specialties.iter() {
+                provider::add_provider_to_specialty_index(&env, &specialty, &provider);
+            }
+        }
+
+        if let Some(new_certifications) = certifications {
+            provider_data.certifications = new_certifications;
+        }
+
+        if let Some(new_locations) = locations {
+            provider_data.locations = new_locations;
+        }
+
+        provider::set_provider(&env, &provider_data);
+
+        events::publish_provider_updated(&env, provider);
+
+        Ok(())
+    }
+
+    /// Retrieves provider information by address.
+    /// Returns the provider data if found, or an error if the provider is not registered.
+    pub fn get_provider(env: Env, provider: Address) -> Result<Provider, ContractError> {
+        if let Some(provider_data) = provider::get_provider(&env, &provider) {
+            Ok(provider_data)
+        } else {
+            let resource_id = String::from_str(&env, "get_provider");
+            let context = create_error_context(
+                &env,
+                ContractError::ProviderNotFound,
+                Some(provider.clone()),
+                Some(resource_id.clone()),
+            );
+            log_error(
+                &env,
+                ContractError::ProviderNotFound,
+                Some(provider),
+                Some(resource_id),
+                None,
+            );
+            events::publish_error(&env, ContractError::ProviderNotFound as u32, context);
+            Err(ContractError::ProviderNotFound)
+        }
+    }
+
+    /// Searches for providers by specialty.
+    /// Returns a vector of provider addresses matching the specified specialty.
+    pub fn search_providers_by_specialty(env: Env, specialty: String) -> Vec<Address> {
+        provider::get_providers_by_specialty(&env, &specialty)
+    }
+
+    /// Searches for providers by verification status.
+    /// Returns a vector of active provider addresses with the specified verification status.
+    pub fn search_providers_by_status(env: Env, status: VerificationStatus) -> Vec<Address> {
+        provider::get_providers_by_status(&env, &status)
+    }
+
+    /// Returns the total number of registered providers in the system.
+    pub fn get_provider_count(env: Env) -> u64 {
+        provider::get_provider_counter(&env)
     }
 
     /// Add a vision record
@@ -2018,6 +2229,59 @@ impl VisionRecordsContract {
         patient_profile::profile_exists(&env, &patient)
     }
 
+    /// Grant time-limited emergency (break-glass) access to a patient's records.
+    /// Requires the requester's authorization and verified provider status
+    /// (or SystemAdmin permission).
+    pub fn grant_emergency_access(
+        env: Env,
+        requester: Address,
+        patient: Address,
+        condition: EmergencyCondition,
+        attestation: String,
+        duration_seconds: u64,
+        notified_contacts: Vec<Address>,
+    ) -> Result<u64, ContractError> {
+        emergency::grant_emergency_access(
+            &env,
+            &requester,
+            &patient,
+            condition,
+            attestation,
+            duration_seconds,
+            notified_contacts,
+        )
+    }
+
+    /// Revoke an emergency access grant. Allowed for the patient, the
+    /// requester, or a SystemAdmin.
+    pub fn revoke_emergency_access(
+        env: Env,
+        revoker: Address,
+        access_id: u64,
+    ) -> Result<(), ContractError> {
+        emergency::revoke_emergency_access(&env, &revoker, access_id)
+    }
+
+    /// Expire emergency accesses that have passed their expiration time.
+    /// Returns the number of accesses expired.
+    pub fn expire_emergency_accesses(env: Env) -> u32 {
+        emergency::expire_emergency_accesses(&env)
+    }
+
+    /// Retrieve an emergency access grant by ID.
+    pub fn get_emergency_access(
+        env: Env,
+        access_id: u64,
+    ) -> Result<EmergencyAccess, ContractError> {
+        emergency::get_emergency_access(&env, access_id)
+            .ok_or(ContractError::EmergencyAccessNotFound)
+    }
+
+    /// Return all active emergency access grants for a patient.
+    pub fn get_patient_emergency_accesses(env: Env, patient: Address) -> Vec<EmergencyAccess> {
+        emergency::get_patient_emergency_accesses(&env, &patient)
+    }
+
     /// Return an active emergency access grant for a patient and requester.
     pub fn check_emergency_access(
         env: Env,
@@ -2029,6 +2293,14 @@ impl VisionRecordsContract {
 
     pub fn get_emergency_audit_trail(env: Env, access_id: u64) -> Vec<EmergencyAuditEntry> {
         emergency::get_audit_entries(&env, access_id)
+    }
+
+    /// List every emergency access to the patient's data (active, expired and
+    /// revoked), each with its audit trail. Only the patient can call this,
+    /// because the report carries the requesters' free-text attestations.
+    pub fn get_emergency_access_report(env: Env, patient: Address) -> Vec<EmergencyAccessReport> {
+        patient.require_auth();
+        emergency::get_emergency_access_report(&env, &patient)
     }
 
     pub fn access_record_via_emergency(

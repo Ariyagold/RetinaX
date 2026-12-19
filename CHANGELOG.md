@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **vision_records:** expose authenticated `grant_emergency_access`, `revoke_emergency_access`, and `expire_emergency_accesses` client entry points, validate emergency attestations and durations with the dedicated validation helpers, and add the patient-authorized `get_emergency_access_report` with full per-patient history and audit trails ([#566](https://github.com/RetinaX-Org/RetinaX/issues/566))
 - Initial project scaffolding
 - Vision records smart contract with basic functionality
 - User registration and management

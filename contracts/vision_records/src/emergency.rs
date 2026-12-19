@@ -2,6 +2,7 @@ use crate::circuit_breaker::{self, PauseScope};
 use crate::errors::ContractError;
 use crate::events;
 use crate::provider;
+use crate::rbac::{self, Permission};
 use crate::validation;
 use soroban_sdk::{contracttype, symbol_short, Address, Env, String, Symbol, Vec};
 
@@ -22,7 +23,7 @@ fn extend_ttl_emergency_key(env: &Env, key: &(Symbol, u64)) {
 }
 
 /// Extends the time-to-live (TTL) for emergency access by patient keys.
-fn extend_ttl_emergency_patient_key(env: &Env, key: &(Symbol, Address, u64)) {
+fn extend_ttl_emergency_patient_key(env: &Env, key: &(Symbol, Address)) {
     env.storage()
         .persistent()
         .extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
@@ -75,6 +76,14 @@ pub struct EmergencyAuditEntry {
     pub timestamp: u64,
 }
 
+/// One emergency access to a patient's data, with everything audited under it
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct EmergencyAccessReport {
+    pub access: EmergencyAccess,
+    pub audit_trail: Vec<EmergencyAuditEntry>,
+}
+
 // ── Storage Functions ────────────────────────────────────────
 
 /// Increments and returns the next emergency access ID
@@ -91,10 +100,20 @@ pub fn set_emergency_access(env: &Env, access: &EmergencyAccess) {
     env.storage().persistent().set(&key, access);
     extend_ttl_emergency_key(env, &key);
 
-    // Also index by patient for quick lookup
-    let patient_key = (EMRG_PATIENT, access.patient.clone(), access.id);
-    env.storage().persistent().set(&patient_key, &true);
+    // Also index by patient for full reporting (all statuses, beyond the last 100 grants)
+    let patient_key = (EMRG_PATIENT, access.patient.clone());
+    let mut access_ids = get_patient_access_ids(env, &access.patient);
+    access_ids.push_back(access.id);
+    env.storage().persistent().set(&patient_key, &access_ids);
     extend_ttl_emergency_patient_key(env, &patient_key);
+}
+
+/// IDs of every emergency access ever granted to a patient's data, oldest first
+fn get_patient_access_ids(env: &Env, patient: &Address) -> Vec<u64> {
+    env.storage()
+        .persistent()
+        .get(&(EMRG_PATIENT, patient.clone()))
+        .unwrap_or(Vec::new(env))
 }
 
 /// Retrieves an emergency access grant by ID
@@ -109,16 +128,12 @@ pub fn has_active_emergency_access(
     patient: &Address,
     requester: &Address,
 ) -> Option<EmergencyAccess> {
-    let counter: u64 = env.storage().instance().get(&EMRG_CTR).unwrap_or(0);
-    let start_id = if counter > 100 { counter - 100 } else { 1 };
-
-    for id in start_id..=counter {
-        let key = (EMRG_ACCESS, id);
-        if let Some(access) = env.storage().persistent().get::<_, EmergencyAccess>(&key) {
-            if access.patient == *patient
-                && access.requester == *requester
+    let now = env.ledger().timestamp();
+    for access_id in get_patient_access_ids(env, patient).iter() {
+        if let Some(access) = get_emergency_access(env, access_id) {
+            if access.requester == *requester
                 && access.status == EmergencyStatus::Active
-                && access.expires_at > env.ledger().timestamp()
+                && access.expires_at > now
             {
                 return Some(access);
             }
@@ -165,18 +180,29 @@ pub fn get_audit_entries(env: &Env, access_id: u64) -> Vec<EmergencyAuditEntry> 
 /// Gets all active emergency accesses for a patient
 pub fn get_patient_emergency_accesses(env: &Env, patient: &Address) -> Vec<EmergencyAccess> {
     let mut accesses = Vec::new(env);
-    let counter: u64 = env.storage().instance().get(&EMRG_CTR).unwrap_or(0);
-    let start_id = if counter > 100 { counter - 100 } else { 1 };
-
-    for id in start_id..=counter {
-        let key = (EMRG_ACCESS, id);
-        if let Some(access) = env.storage().persistent().get::<_, EmergencyAccess>(&key) {
-            if access.patient == *patient && access.status == EmergencyStatus::Active {
+    for access_id in get_patient_access_ids(env, patient).iter() {
+        if let Some(access) = get_emergency_access(env, access_id) {
+            if access.status == EmergencyStatus::Active {
                 accesses.push_back(access);
             }
         }
     }
     accesses
+}
+
+/// Builds a patient's break-glass report: every emergency access to their data, whatever its status
+/// and whoever requested it, oldest first, each with its audit trail.
+pub fn get_emergency_access_report(env: &Env, patient: &Address) -> Vec<EmergencyAccessReport> {
+    let mut report = Vec::new(env);
+    for access_id in get_patient_access_ids(env, patient).iter() {
+        if let Some(access) = get_emergency_access(env, access_id) {
+            report.push_back(EmergencyAccessReport {
+                access,
+                audit_trail: get_audit_entries(env, access_id),
+            });
+        }
+    }
+    report
 }
 
 // ── Business Logic & Event Emission Functions ─────────────────
@@ -194,14 +220,16 @@ pub fn grant_emergency_access(
     circuit_breaker::require_not_paused(env, &PauseScope::Global)?;
     requester.require_auth();
 
-    // Verify requester is a registered/verified provider
-    if !provider::is_provider_verified(env, requester) {
+    // Verify requester is a registered/verified provider or a SystemAdmin
+    if !provider::is_provider_verified(env, requester)
+        && !rbac::has_permission(env, requester, &Permission::SystemAdmin)
+    {
         return Err(ContractError::Unauthorized);
     }
 
     // Validate attestation and duration
-    validation::validate_string_length(&attestation, 1, 1024)?;
-    validation::validate_duration(duration_seconds)?;
+    validation::validate_emergency_attestation(&attestation)?;
+    validation::validate_emergency_duration(duration_seconds)?;
 
     let now = env.ledger().timestamp();
     let expires_at = now.saturating_add(duration_seconds);
@@ -269,10 +297,13 @@ pub fn revoke_emergency_access(
         .storage()
         .persistent()
         .get::<_, EmergencyAccess>(&key)
-        .ok_or(ContractError::RecordNotFound)?;
+        .ok_or(ContractError::EmergencyAccessNotFound)?;
 
-    // Authorization: patient, requester, or authorized actor can revoke
-    if *revoker != access.patient && *revoker != access.requester {
+    // Authorization: patient, requester, or SystemAdmin can revoke
+    if *revoker != access.patient
+        && *revoker != access.requester
+        && !rbac::has_permission(env, revoker, &Permission::SystemAdmin)
+    {
         return Err(ContractError::Unauthorized);
     }
 
