@@ -6,7 +6,7 @@ use crate::circuit_breaker::PauseScope;
 use crate::emergency::EmergencyCondition;
 use crate::errors::{ErrorCategory, ErrorContext, ErrorSeverity};
 use crate::{AccessLevel, RecordType, Role, VerificationStatus};
-use soroban_sdk::{symbol_short, Address, Env, String, Symbol, Vec};
+use soroban_sdk::{symbol_short, Address, BytesN, Env, String, Symbol, Vec};
 
 /// Event published when the contract is initialized.
 #[soroban_sdk::contracttype]
@@ -117,6 +117,24 @@ pub struct AccessExpiredEvent {
     pub grantee: Address,
     pub expired_at: u64,
     pub purged_at: u64,
+}
+
+/// Event published when retention period is set for a data class.
+#[soroban_sdk::contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RetentionPeriodSetEvent {
+    pub admin: Address,
+    pub record_type: RecordType,
+    pub retention_seconds: u64,
+    pub timestamp: u64,
+}
+
+/// Event published when an expired record is purged from storage.
+#[soroban_sdk::contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordPurgedEvent {
+    pub record_id: u64,
+    pub timestamp: u64,
 }
 
 /// Event published when a batch of records is added.
@@ -288,6 +306,56 @@ pub fn publish_record_access_granted(
 
 /// Publishes an event when access to a record is revoked.
 /// This event includes the patient, grantee, and revocation timestamp.
+/// Event published when a record is archived (soft-deleted).
+#[soroban_sdk::contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordArchivedEvent {
+    pub record_id: u64,
+    pub patient: Address,
+    pub actor: Address,
+    pub reason: String,
+    pub timestamp: u64,
+}
+
+/// Event published when an archived record is restored.
+#[soroban_sdk::contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordRestoredEvent {
+    pub record_id: u64,
+    pub patient: Address,
+    pub actor: Address,
+    pub timestamp: u64,
+}
+
+pub fn publish_record_archived(
+    env: &Env,
+    record_id: u64,
+    patient: Address,
+    actor: Address,
+    reason: String,
+) {
+    let topics = (symbol_short!("REC_ARCH"), patient.clone(), record_id);
+    let data = RecordArchivedEvent {
+        record_id,
+        patient,
+        actor,
+        reason,
+        timestamp: env.ledger().timestamp(),
+    };
+    env.events().publish(topics, data);
+}
+
+pub fn publish_record_restored(env: &Env, record_id: u64, patient: Address, actor: Address) {
+    let topics = (symbol_short!("REC_REST"), patient.clone(), record_id);
+    let data = RecordRestoredEvent {
+        record_id,
+        patient,
+        actor,
+        timestamp: env.ledger().timestamp(),
+    };
+    env.events().publish(topics, data);
+}
+
 pub fn publish_access_revoked(env: &Env, patient: Address, grantee: Address) {
     let topics = (symbol_short!("ACC_REV"), patient.clone(), grantee.clone());
     let data = AccessRevokedEvent {
@@ -407,6 +475,18 @@ pub struct ExaminationUpdatedEvent {
     pub timestamp: u64,
 }
 
+/// Event published when an examination correction creates a new immutable version.
+#[soroban_sdk::contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExaminationAmendedEvent {
+    pub record_id: u64,
+    pub provider: Address,
+    pub version: u64,
+    pub hash: BytesN<32>,
+    pub previous_hash: BytesN<32>,
+    pub timestamp: u64,
+}
+
 /// Event published when an examination undergoes a lifecycle state transition.
 #[soroban_sdk::contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -511,6 +591,26 @@ pub fn publish_examination_updated(env: &Env, record_id: u64, provider: Address,
         record_id,
         provider,
         outcome,
+        timestamp: env.ledger().timestamp(),
+    };
+    env.events().publish(topics, data);
+}
+
+pub fn publish_examination_amended(
+    env: &Env,
+    record_id: u64,
+    provider: Address,
+    version: u64,
+    hash: BytesN<32>,
+    previous_hash: BytesN<32>,
+) {
+    let topics = (symbol_short!("AMENDED"), record_id, version);
+    let data = ExaminationAmendedEvent {
+        record_id,
+        provider,
+        version,
+        hash,
+        previous_hash,
         timestamp: env.ledger().timestamp(),
     };
     env.events().publish(topics, data);
@@ -641,12 +741,7 @@ pub fn publish_consent_granted(
 }
 
 /// Publishes a detailed event when consent is revoked.
-pub fn publish_consent_revoked(
-    env: &Env,
-    patient: Address,
-    grantee: Address,
-    revoked_at: u64,
-) {
+pub fn publish_consent_revoked(env: &Env, patient: Address, grantee: Address, revoked_at: u64) {
     let topics = (symbol_short!("CST_REV"), patient.clone(), grantee.clone());
     let data = ConsentRevokedEvent {
         patient,
@@ -1194,7 +1289,7 @@ pub fn publish_appointment_verified(
 pub struct AuditLogEntryEvent {
     pub entry_id: u64,
     pub actor: Address,
-    pub patient: Address,
+    pub patient: Option<Address>,
     pub record_id: Option<u64>,
     pub action: AccessAction,
     pub result: AccessResult,
@@ -1568,8 +1663,8 @@ pub struct PrescriptionCreatedEvent {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PrescriptionStateTransitionEvent {
     pub prescription_id: u64,
-    pub from_state: teye_common::state_machine::LifecycleState,
-    pub to_state: teye_common::state_machine::LifecycleState,
+    pub from_state: retinax_common::state_machine::LifecycleState,
+    pub to_state: retinax_common::state_machine::LifecycleState,
     pub actor: Address,
     pub timestamp: u64,
 }
@@ -1626,8 +1721,8 @@ pub fn publish_prescription_created(
 pub fn publish_prescription_state_transition(
     env: &Env,
     prescription_id: u64,
-    from_state: teye_common::state_machine::LifecycleState,
-    to_state: teye_common::state_machine::LifecycleState,
+    from_state: retinax_common::state_machine::LifecycleState,
+    to_state: retinax_common::state_machine::LifecycleState,
     actor: Address,
 ) {
     let topics = (symbol_short!("RX_TRN"), prescription_id, actor.clone());
@@ -1679,3 +1774,31 @@ pub fn publish_prescription_updated(
     };
     env.events().publish(topics, data);
 }
+
+/// Publishes an event when retention period is configured for a data class.
+pub fn publish_retention_period_set(
+    env: &Env,
+    admin: Address,
+    record_type: RecordType,
+    retention_seconds: u64,
+) {
+    let topics = (symbol_short!("RET_SET"), admin.clone());
+    let data = RetentionPeriodSetEvent {
+        admin,
+        record_type,
+        retention_seconds,
+        timestamp: env.ledger().timestamp(),
+    };
+    env.events().publish(topics, data);
+}
+
+/// Publishes an event when an expired record is purged from storage.
+pub fn publish_record_purged(env: &Env, record_id: u64) {
+    let topics = (symbol_short!("REC_PURG"), record_id);
+    let data = RecordPurgedEvent {
+        record_id,
+        timestamp: env.ledger().timestamp(),
+    };
+    env.events().publish(topics, data);
+}
+

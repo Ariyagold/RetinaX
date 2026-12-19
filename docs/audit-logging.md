@@ -57,7 +57,7 @@ pub struct AuditEntry {
     pub id: u64,                    // Unique audit entry ID
     pub timestamp: u64,              // Unix timestamp of the access
     pub actor: Address,              // Address of the user who performed the action
-    pub patient: Address,            // Address of the patient whose record was accessed
+    pub patient: Option<Address>,    // Patient whose record was accessed; None when unknown (e.g. record not found)
     pub record_id: Option<u64>,     // Record ID if applicable
     pub action: AccessAction,        // Type of action performed
     pub result: AccessResult,        // Result of the access attempt
@@ -66,6 +66,8 @@ pub struct AuditEntry {
     pub user_agent: Option<String>,  // Optional user agent (for off-chain tracking)
 }
 ```
+
+A read of a record ID that does not exist is logged with `patient: None`: the entry is indexed by actor and record ID only, never under a patient, so no patient's trail shows an event that did not happen. Note that `get_record` then returns `RecordNotFound`, and Soroban reverts the storage writes of a failed invocation, so this entry is not retained on-chain by that call (unchanged behaviour). Entries stored before this change decode unchanged, because `Option<Address>` stores a present value exactly as an `Address`.
 
 ## API Reference
 
@@ -203,7 +205,7 @@ Published whenever an audit entry is created:
 pub struct AuditLogEntryEvent {
     pub entry_id: u64,
     pub actor: Address,
-    pub patient: Address,
+    pub patient: Option<Address>,
     pub record_id: Option<u64>,
     pub action: AccessAction,
     pub result: AccessResult,
@@ -213,7 +215,7 @@ pub struct AuditLogEntryEvent {
 ```
 
 **Event Topics:**
-- `("AUDIT", actor, patient)`
+- `("AUDIT", actor, patient)` — `patient` is `None` (void) when the entry has no known patient
 
 ## Access Points with Audit Logging
 

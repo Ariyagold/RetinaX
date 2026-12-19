@@ -16,8 +16,33 @@ default = []
 std = []
 testutils = ["soroban-sdk/testutils"]
 
+# Optional feature gates — contracts that don't need these modules can omit them
+# to reduce compile time and WASM size.
+#
+# Usage in a contract's Cargo.toml:
+#   common = { path = "../common", features = ["migration"] }
+#
+# migration     — versioned storage migration framework (pulls in extra storage logic)
+# provenance    — lineage DAG + provenance graph traversal helpers
+# risk          — risk engine and progressive authentication
+# policy        — policy DSL and policy engine
+# state-machine — generic lifecycle state machine with audit log
+migration     = []
+provenance    = []
+risk          = []
+policy        = []
+state-machine = []
+
+# "full" re-enables everything — equivalent to the previous default behaviour.
+full = ["migration", "provenance", "risk", "policy", "state-machine"]
+
 [dependencies]
 soroban-sdk = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+# Signer used by `meta_tx_test.rs` to produce real ed25519 signatures the
+# Soroban host then verifies. Matches the version pinned by sibling
+# crates (`zk_verifier`, `vision_records`) so lockfile upgrades stay in
+# step across the workspace.
+ed25519-dalek = "2.1"

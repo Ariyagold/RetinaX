@@ -59,7 +59,7 @@ fn test_audit_log_on_record_read() {
     assert_eq!(entry.action, AccessAction::Read);
     assert_eq!(entry.result, AccessResult::Success);
     assert_eq!(entry.actor, provider);
-    assert_eq!(entry.patient, patient);
+    assert_eq!(entry.patient, Some(patient));
 }
 
 #[test]

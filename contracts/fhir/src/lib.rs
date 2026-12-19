@@ -6,10 +6,14 @@ use soroban_sdk::{
 };
 
 pub mod types;
+pub mod validation;
 pub use types::FhirError;
-use types::{Gender, Observation, ObservationStatus, Patient};
+use types::{
+    DiagnosticReport, Gender, MedicationRequest, MinimalPatient, Observation, ObservationStatus,
+    Patient,
+};
 
-use common::migration::{self, FieldTransform, Migration, SchemaVersion, CURRENT_VERSION};
+use common::migration::{self, FieldTransform, Migration};
 
 // Storage keys
 const INITIALIZED: Symbol = symbol_short!("INIT");
@@ -159,6 +163,18 @@ impl FhirContract {
         env.storage().persistent().remove(&(VERSIONS, id));
     }
 
+    /// Projects only the pseudonymous identifier and active flag for FHIR exchange.
+    pub fn map_minimal_patient(
+        _env: Env,
+        id: String,
+        active: bool,
+    ) -> Result<MinimalPatient, FhirError> {
+        if !validation::valid_resource_id(&id) {
+            return Err(FhirError::InvalidRecordData);
+        }
+        Ok(MinimalPatient { id, active })
+    }
+
     /// Creates a FHIR Patient resource (metadata only).
     pub fn create_patient(
         _env: Env,
@@ -181,6 +197,27 @@ impl FhirContract {
     /// Validates a FHIR Patient resource.
     pub fn validate_patient(_env: Env, patient: Patient) -> bool {
         !patient.id.is_empty() && !patient.name.is_empty()
+    }
+
+    /// Validates and returns a metadata-only FHIR R4 DiagnosticReport projection.
+    pub fn map_diagnostic_report(
+        _env: Env,
+        report: DiagnosticReport,
+    ) -> Result<DiagnosticReport, FhirError> {
+        if !validation::valid_resource_id(&report.id)
+            || !validation::valid_resource_id(&report.subject_id)
+            || report.code_system.is_empty()
+            || report.code_value.is_empty()
+            || report.effective_datetime == 0
+            || report.result_ids.len() > 100
+            || !report
+                .result_ids
+                .iter()
+                .all(|id| validation::valid_resource_id(&id))
+        {
+            return Err(FhirError::InvalidRecordData);
+        }
+        Ok(report)
     }
 
     /// Creates a FHIR Observation resource (metadata only).
@@ -210,6 +247,51 @@ impl FhirContract {
         !observation.id.is_empty()
             && !observation.code_system.is_empty()
             && !observation.subject_id.is_empty()
+    }
+
+    /// Validates an Observation against FHIR R4 required-field rules:
+    /// `status`, `code`, `subject`, and `effective[x]` must be present, and
+    /// the coding system must reference LOINC or SNOMED CT.
+    ///
+    /// # Errors
+    /// * `InvalidRecordData` – a required field (`code`, `subject`,
+    ///   `effective[x]`) is missing.
+    /// * `InvalidPayload`    – the coding system is not LOINC/SNOMED.
+    pub fn validate_observation_r4(_env: Env, observation: Observation) -> Result<(), FhirError> {
+        validation::validate_observation_r4(&observation)
+    }
+
+    /// Validates an eye-examination Observation: full R4 validation plus a
+    /// check that the coding references one of the optometry codes used to
+    /// represent `EyeExamination` data (LOINC eye/VA/IOP codes or SNOMED
+    /// visual-acuity codes).
+    ///
+    /// # Errors
+    /// * `InvalidRecordData` – a required R4 field is missing.
+    /// * `InvalidPayload`    – coding system or code value is not an
+    ///   eye-examination code.
+    pub fn validate_eye_exam_observation(
+        _env: Env,
+        observation: Observation,
+    ) -> Result<(), FhirError> {
+        validation::validate_eye_examination_observation(&observation)
+    }
+
+    /// Validates a [`MedicationRequest`] against the FHIR R4 required-field
+    /// rules and RetinaX lens-prescription terminology: `medication[x]` must
+    /// code a SNOMED CT lens device (Eye glasses `50121007` or Contact
+    /// lenses `57368009`), `subject` and `authoredOn` must be present, and
+    /// `dispenseRequest.validityPeriod` must be well-ordered.
+    ///
+    /// # Errors
+    /// * `InvalidRecordData` – a required R4 field is missing or invalid.
+    /// * `InvalidPayload`    – coding system, intent, or device code is not
+    ///   a RetinaX lens-prescription value.
+    pub fn validate_medication_request(
+        _env: Env,
+        request: MedicationRequest,
+    ) -> Result<(), FhirError> {
+        validation::validate_medication_request_r4(&request)
     }
 }
 

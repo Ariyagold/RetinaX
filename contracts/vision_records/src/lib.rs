@@ -17,30 +17,52 @@ pub mod events;
 pub mod examination;
 pub mod insurance;
 pub mod patient_profile;
+pub mod portability;
 pub mod prescription;
 pub mod provider;
 pub mod rate_limit;
 pub mod rbac;
+pub mod retention;
 pub mod validation;
+
+mod types;
+pub use types::*;
+
+// Contract endpoints, grouped by area. Each file adds a #[contractimpl] block.
+mod access_grants;
+mod admin;
+mod archive;
+mod multisig;
+mod permissions;
+mod prescriptions;
+mod profile;
+mod provider_registry;
+mod provenance;
+mod records;
+mod transactions;
+mod user;
 
 pub use consent_management::{ConsentGrant, ConsentType};
 
 use access_control::AccessControlContractClient;
 use key_manager::{DerivedKey, KeyManagerContractClient};
 use soroban_sdk::{
-    contract, contractimpl, contracttype, symbol_short, Address, Bytes, BytesN, Env, String,
-    Symbol, Vec,
+    contract, contractimpl, symbol_short, Address, Bytes, BytesN, Env, String, Symbol, Vec,
 };
 
-use teye_common::lineage::{self, RelationshipKind};
-use teye_common::provenance_graph::{self, LineageAccessResult, ProvenanceExport};
-use teye_common::state_machine::{
+use retinax_common::lineage::{self, RelationshipKind};
+use retinax_common::provenance_graph::{self, LineageAccessResult, ProvenanceExport};
+use retinax_common::state_machine::{
     self, EntityKind, LifecycleState, TransitionContext, TransitionRecord,
 };
-use teye_common::{
+use retinax_common::{
     admin_tiers, concurrency::ConflictEntry, concurrency::FieldChange,
-    concurrency::ResolutionStrategy, multisig, progressive_auth, risk_engine, session, whitelist,
-    AdminTier, KeyManager, MeteringOpType, UpdateOutcome, VersionStamp,
+    concurrency::ResolutionStrategy, progressive_auth, risk_engine, session, whitelist, AdminTier,
+    MeteringHook, MeteringOpType, UpdateOutcome, VersionStamp,
+};
+use teye_common::{
+    keys::memory::{hex_to_bytes, KeyManager},
+    soroban_str_to_std,
 };
 
 /// Re-export the contract-specific error type at the crate root.
@@ -60,8 +82,8 @@ pub use emergency::{
     EmergencyStatus,
 };
 pub use examination::{
-    EyeExamination, IntraocularPressure, OptFundusPhotography, OptRetinalImaging, OptVisualField,
-    SlitLampFindings, VisualAcuity,
+    ExaminationVersion, EyeExamination, IntraocularPressure, OptFundusPhotography,
+    OptRetinalImaging, OptVisualField, SlitLampFindings, VisualAcuity,
 };
 pub use insurance::{InsuranceInfo, OptionalInsuranceInfo};
 pub use patient_profile::{EmergencyContact, OptionalEmergencyContact, PatientProfile};
@@ -135,8 +157,8 @@ fn rate_limit_action_hash(
 fn encryption_key_action_hash(env: &Env, version: &String, key: &String) -> BytesN<32> {
     let mut payload = Bytes::new(env);
     payload.append(&Bytes::from_slice(env, b"SET_ENC"));
-    let version_std = version.to_string();
-    let key_std = key.to_string();
+    let version_std = soroban_str_to_std(version);
+    let key_std = soroban_str_to_std(key);
     payload.append(&Bytes::from_slice(env, version_std.as_bytes()));
     payload.append(&Bytes::from_slice(env, key_std.as_bytes()));
     env.crypto().sha256(&payload).into()
@@ -161,146 +183,6 @@ pub use rbac::{
     TimeRestriction,
 };
 
-/// Access levels for record sharing
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AccessLevel {
-    None,
-    Read,
-    Write,
-    Full,
-    Admin,
-}
-
-/// Preparation data for user registration
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct PrepareUserRegistration {
-    pub caller: Address,
-    pub user: Address,
-    pub role: Role,
-    pub name: String,
-    pub timestamp: u64,
-}
-
-/// Preparation data for record addition
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct PrepareRecordAddition {
-    pub caller: Address,
-    pub patient: Address,
-    pub provider: Address,
-    pub record_type: RecordType,
-    pub data_hash: String,
-    pub timestamp: u64,
-}
-
-/// Preparation data for adding a vision record
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct PrepareAddRecord {
-    pub caller: Address,
-    pub patient: Address,
-    pub provider: Address,
-    pub record_type: RecordType,
-    pub data_hash: String,
-    pub timestamp: u64,
-}
-
-/// Preparation data for granting access
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct PrepareGrantAccess {
-    pub caller: Address,
-    pub patient: Address,
-    pub grantee: Address,
-    pub access_level: AccessLevel,
-    pub expires_at: Option<u64>,
-    pub timestamp: u64,
-}
-
-/// Preparation data for adding a prescription
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct PrepareAddPrescription {
-    pub patient: Address,
-    pub provider: Address,
-    pub prescription_data: prescription::PrescriptionData,
-    pub timestamp: u64,
-}
-
-/// Vision record types
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum RecordType {
-    /// Eye examination record
-    Examination,
-    /// Prescription record
-    Prescription,
-    /// Diagnosis record
-    Diagnosis,
-    /// Treatment record
-    Treatment,
-    /// Surgery record
-    Surgery,
-    /// Laboratory result record
-    LabResult,
-}
-
-/// User information structure
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct User {
-    pub address: Address,
-    pub role: Role,
-    pub name: String,
-    pub registered_at: u64,
-    pub is_active: bool,
-}
-
-/// Vision record structure
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct VisionRecord {
-    pub id: u64,
-    pub patient: Address,
-    pub provider: Address,
-    pub record_type: RecordType,
-    pub data_hash: String,
-    pub key_version: Option<String>,
-    pub created_at: u64,
-    pub updated_at: u64,
-}
-
-/// Access grant structure
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct AccessGrant {
-    pub patient: Address,
-    pub grantee: Address,
-    pub level: AccessLevel,
-    pub granted_at: u64,
-    pub expires_at: u64,
-}
-
-/// Input for batch record creation
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct BatchRecordInput {
-    pub patient: Address,
-    pub record_type: RecordType,
-    pub data_hash: String,
-}
-
-/// Input for batch access granting
-#[contracttype]
-#[derive(Clone, Debug)]
-pub struct BatchGrantInput {
-    pub grantee: Address,
-    pub level: AccessLevel,
-    pub duration_seconds: u64,
-}
-
 #[contract]
 #[allow(clippy::too_many_arguments)]
 pub struct VisionRecordsContract;
@@ -308,8 +190,9 @@ pub struct VisionRecordsContract;
 #[contractimpl]
 #[allow(clippy::too_many_arguments)]
 impl VisionRecordsContract {
-    fn meter_op(_env: &Env, _caller: &Address, _op_type: MeteringOpType) {
-        // Simple mock since metering is not fully implemented in teye_common yet or it was removed.
+    /// Report one operation by `tenant` to the configured metering contract, if any.
+    fn meter_op(env: &Env, tenant: &Address, op_type: MeteringOpType) {
+        MeteringHook::load(env).record(env, tenant, op_type);
     }
 
     fn emit_access_violation(env: &Env, caller: &Address, action: &str, required_permission: &str) {
@@ -417,7 +300,7 @@ impl VisionRecordsContract {
 
     #[allow(dead_code)]
     fn parse_key_version_u32(version: &String) -> Option<u32> {
-        version.to_string().parse::<u32>().ok()
+        soroban_str_to_std(version).parse::<u32>().ok()
     }
 
     fn enforce_rate_limit(env: &Env, caller: &Address) -> Result<(), ContractError> {
@@ -453,6 +336,7 @@ impl VisionRecordsContract {
 
         Ok(())
     }
+}
 
     /// Initialize the contract with an admin address
     pub fn initialize(env: Env, admin: Address) -> Result<(), ContractError> {
@@ -1545,134 +1429,33 @@ impl VisionRecordsContract {
                     }
                 }
 
-                if !master_bytes.is_empty() || out_record.key_version.is_none() {
-                    let km = KeyManager::new(master_bytes);
-                    let ciphertext = out_record.data_hash.to_string();
-                    if let Some(plain) = km.decrypt(None, &ciphertext) {
-                        out_record.data_hash = String::from_str(&env, &plain);
-                    }
-                }
+#[cfg(test)]
+mod test_consent_management_failures;
+#[cfg(test)]
+mod test_pause;
+#[cfg(test)]
+mod test_rbac;
 
-                Ok(out_record)
-            }
-            None => {
-                // Log failed access attempt (record not found)
-                // We don't know the patient, so we'll use caller as placeholder
-                let audit_entry = audit::create_audit_entry(
-                    &env,
-                    caller.clone(),
-                    caller.clone(), // Placeholder since we don't know patient
-                    Some(record_id),
-                    AccessAction::Read,
-                    AccessResult::NotFound,
-                    Some(String::from_str(&env, "Record not found")),
-                );
-                audit::add_audit_entry(&env, &audit_entry);
-                events::publish_audit_log_entry(&env, &audit_entry);
+#[cfg(test)]
+mod test_batch;
 
-                let resource_id = String::from_str(&env, "get_record");
-                let context = create_error_context(
-                    &env,
-                    ContractError::RecordNotFound,
-                    None,
-                    Some(resource_id.clone()),
-                );
-                log_error(
-                    &env,
-                    ContractError::RecordNotFound,
-                    None,
-                    Some(resource_id),
-                    None,
-                );
-                events::publish_error(&env, ContractError::RecordNotFound as u32, context);
-                Err(ContractError::RecordNotFound)
-            }
-        }
-    }
+#[cfg(test)]
+mod test_admin_tiers;
 
-    fn get_record_raw(env: &Env, record_id: u64) -> Result<VisionRecord, ContractError> {
-        let key = (symbol_short!("RECORD"), record_id);
-        env.storage()
-            .persistent()
-            .get(&key)
-            .ok_or(ContractError::RecordNotFound)
-    }
+#[cfg(test)]
+mod test_occ;
 
-    /// Add eye examination details for an existing record
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_eye_examination(
-        env: Env,
-        caller: Address,
-        record_id: u64,
-        visual_acuity: VisualAcuity,
-        iop: IntraocularPressure,
-        slit_lamp: SlitLampFindings,
-        visual_field: OptVisualField,
-        retina_imaging: OptRetinalImaging,
-        fundus_photo: OptFundusPhotography,
-        clinical_notes: String,
-    ) -> Result<(), ContractError> {
-        examination::add_eye_examination(
-            &env,
-            &caller,
-            record_id,
-            visual_acuity,
-            iop,
-            slit_lamp,
-            visual_field,
-            retina_imaging,
-            fundus_photo,
-            clinical_notes,
-        )
-    }
+#[cfg(test)]
+mod test_diagnostic_image_metadata;
 
-    /// Update eye examination details using optimistic concurrency control (OCC).
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_examination_versioned(
-        env: Env,
-        caller: Address,
-        record_id: u64,
-        expected_version: u64,
-        node_id: u32,
-        visual_acuity: VisualAcuity,
-        iop: IntraocularPressure,
-        slit_lamp: SlitLampFindings,
-        visual_field: OptVisualField,
-        retina_imaging: OptRetinalImaging,
-        fundus_photo: OptFundusPhotography,
-        clinical_notes: String,
-        changed_fields: Vec<FieldChange>,
-    ) -> Result<UpdateOutcome, ContractError> {
-        examination::update_examination_versioned(
-            &env,
-            &caller,
-            record_id,
-            expected_version,
-            node_id,
-            visual_acuity,
-            iop,
-            slit_lamp,
-            visual_field,
-            retina_imaging,
-            fundus_photo,
-            clinical_notes,
-            changed_fields,
-        )
-    }
+#[cfg(test)]
+mod test_emergency_report;
 
-    /// Retrieve eye examination details for a record
-    pub fn get_eye_examination(
-        env: Env,
-        caller: Address,
-        record_id: u64,
-    ) -> Result<EyeExamination, ContractError> {
-        examination::get_eye_examination(&env, &caller, record_id)
-    }
+#[cfg(test)]
+mod test_empty_record;
 
-    /// Return the current OCC version stamp for a record.
-    pub fn get_record_version_stamp(env: Env, record_id: u64) -> VersionStamp {
-        examination::get_exam_version(&env, record_id)
-    }
+#[cfg(test)]
+mod test_examination_endpoints;
 
     /// Configure conflict resolution strategy for a record.
     pub fn set_record_resolution_strategy(
@@ -3118,38 +2901,22 @@ impl VisionRecordsContract {
 mod test;
 
 #[cfg(test)]
-mod test_consent_management_failures;
-#[cfg(test)]
-mod test_pause;
-#[cfg(test)]
-mod test_rbac;
-
-#[cfg(test)]
-mod test_batch;
-
-#[cfg(test)]
-mod test_admin_tiers;
-
-#[cfg(test)]
-mod test_occ;
-
-#[cfg(test)]
-mod test_diagnostic_image_metadata;
-
-#[cfg(test)]
-mod test_empty_record;
-
-#[cfg(test)]
-mod test_examination_endpoints;
-
-#[cfg(test)]
-mod test_profile;
-
-#[cfg(test)]
 mod prescription_tests;
+#[cfg(test)]
+mod test_abac_policies;
+#[cfg(test)]
+mod test_archive;
+#[cfg(test)]
+mod test_metering;
+#[cfg(test)]
+mod test_audit_not_found;
 #[cfg(test)]
 mod test_insurance_endpoints;
 #[cfg(test)]
 mod test_multisig;
 #[cfg(test)]
+mod test_portability;
+#[cfg(test)]
 mod test_rate_limit_bypass;
+#[cfg(test)]
+mod test_retention;

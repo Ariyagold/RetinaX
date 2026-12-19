@@ -1,8 +1,9 @@
 use crate::channel::Channel;
 use soroban_sdk::{symbol_short, Address, Env};
-use teye_common::{ChannelStatus, CommonError};
+use retinax_common::{ChannelStatus, CommonError};
 
 const CHALLENGE_PERIOD: u64 = 86400; // 1 day in seconds
+const FRAUD_PENALTY_BPS: u64 = 1000; // 10% of channel capacity
 
 pub fn unilateral_close(env: &Env, channel_id: u64, closer: Address) -> Result<(), CommonError> {
     let key = (symbol_short!("CHAN"), channel_id);
@@ -20,8 +21,15 @@ pub fn unilateral_close(env: &Env, channel_id: u64, closer: Address) -> Result<(
         return Err(CommonError::AccessDenied);
     }
 
+    let dispute_window: u64 = env
+        .storage()
+        .persistent()
+        .get(&(symbol_short!("CH_WIN"), channel_id))
+        .or_else(|| env.storage().instance().get(&symbol_short!("DISP_WIN")))
+        .unwrap_or(CHALLENGE_PERIOD);
+
     channel.status = ChannelStatus::Disputed;
-    channel.challenge_end = Some(env.ledger().timestamp() + CHALLENGE_PERIOD);
+    channel.challenge_end = Some(env.ledger().timestamp().saturating_add(dispute_window));
     env.storage().persistent().set(&key, &channel);
 
     Ok(())
@@ -54,12 +62,25 @@ pub fn submit_fraud_proof(
     // Verify signature of the state transition
     // verify_state_sig(env, &channel, nonce, balance, sig)?;
 
-    if nonce > channel.nonce {
-        channel.nonce = nonce;
-        channel.balance = balance;
-        // Optionally reward the fraud prover or just update to the latest valid state
-        env.storage().persistent().set(&key, &channel);
+    if balance > channel.capacity {
+        return Err(CommonError::InvalidInput);
     }
+
+    if nonce <= channel.nonce {
+        // A stale or invalid dispute evidence submission is penalized. This prevents
+        // repeatedly opening disputes or submitting old states without cost.
+        let penalty_key = (symbol_short!("FRD_PEN"), channel_id);
+        let existing: u64 = env.storage().persistent().get(&penalty_key).unwrap_or(0);
+        let penalty = channel.capacity.saturating_mul(FRAUD_PENALTY_BPS) / 10_000;
+        env.storage()
+            .persistent()
+            .set(&penalty_key, &existing.saturating_add(penalty));
+        return Err(CommonError::InvalidNonce);
+    }
+
+    channel.nonce = nonce;
+    channel.balance = balance;
+    env.storage().persistent().set(&key, &channel);
 
     Ok(())
 }

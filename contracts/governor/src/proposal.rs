@@ -6,6 +6,7 @@ use soroban_sdk::{contracttype, symbol_short, Address, BytesN, Env, String, Symb
 
 pub(crate) const PROPOSAL_CTR: Symbol = symbol_short!("PROP_CTR");
 pub(crate) const PROPOSAL: Symbol = symbol_short!("PROP");
+pub(crate) const PROPOSAL_SUPPLY: Symbol = symbol_short!("PROP_SUP");
 
 // TTL: ~60 days at 5s/ledger
 const TTL_THRESHOLD: u32 = 1_036_800;
@@ -29,6 +30,61 @@ pub enum ProposalType {
     EmergencyAction,
     /// Authorise a treasury spend to a target address.
     TreasurySpend,
+}
+
+/// Category classifying proposals with specific governance requirements.
+#[contracttype]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum ProposalCategory {
+    ParameterChange,
+    TreasurySpend,
+    ContractUpgrade,
+    General,
+    Emergency,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CategoryConfig {
+    pub quorum_bps: u32,
+    pub pass_threshold_bps: u32,
+}
+
+impl ProposalCategory {
+    pub fn from_proposal_type(t: &ProposalType) -> Self {
+        match t {
+            ProposalType::ParameterChange => ProposalCategory::ParameterChange,
+            ProposalType::TreasurySpend => ProposalCategory::TreasurySpend,
+            ProposalType::ContractUpgrade => ProposalCategory::ContractUpgrade,
+            ProposalType::EmergencyAction => ProposalCategory::Emergency,
+            ProposalType::PolicyModification => ProposalCategory::General,
+        }
+    }
+}
+
+pub fn default_category_config(category: &ProposalCategory) -> CategoryConfig {
+    match category {
+        ProposalCategory::TreasurySpend => CategoryConfig {
+            quorum_bps: 1_000,
+            pass_threshold_bps: 5_100,
+        },
+        ProposalCategory::ParameterChange => CategoryConfig {
+            quorum_bps: 1_500,
+            pass_threshold_bps: 5_100,
+        },
+        ProposalCategory::ContractUpgrade => CategoryConfig {
+            quorum_bps: 3_000,
+            pass_threshold_bps: 5_100,
+        },
+        ProposalCategory::General => CategoryConfig {
+            quorum_bps: 2_000,
+            pass_threshold_bps: 5_100,
+        },
+        ProposalCategory::Emergency => CategoryConfig {
+            quorum_bps: 500,
+            pass_threshold_bps: 5_100,
+        },
+    }
 }
 
 /// Phase of the proposal lifecycle.
@@ -71,6 +127,7 @@ pub struct ProposalAction {
 pub struct Proposal {
     pub id: u64,
     pub proposal_type: ProposalType,
+    pub category: ProposalCategory,
     pub phase: ProposalPhase,
     pub proposer: Address,
     /// Human-readable summary stored as a short on-chain string.
@@ -123,6 +180,19 @@ pub(crate) fn store(env: &Env, proposal: &Proposal) {
 
 pub(crate) fn load(env: &Env, id: u64) -> Option<Proposal> {
     env.storage().persistent().get(&proposal_key(id))
+}
+
+/// Record the total vote supply in effect when proposal `id` was created.
+pub(crate) fn store_supply_snapshot(env: &Env, id: u64, supply: i128) {
+    let key = (PROPOSAL_SUPPLY, id);
+    env.storage().persistent().set(&key, &supply);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
+}
+
+pub(crate) fn load_supply_snapshot(env: &Env, id: u64) -> Option<i128> {
+    env.storage().persistent().get(&(PROPOSAL_SUPPLY, id))
 }
 
 // ── Quorum constants by proposal type ────────────────────────────────────────

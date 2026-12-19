@@ -1,6 +1,7 @@
 # Build artifacts
 target/
 *.wasm
+!contracts/clinical_records/tests/fixtures/*.wasm
 
 # IDE
 .idea/
@@ -44,3 +45,7 @@ package-lock.json
 
 # Soroban
 .soroban/
+
+# Local tooling
+.claude/
+.freebuff/

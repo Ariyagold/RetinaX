@@ -1,10 +1,21 @@
-use soroban_sdk::{contracttype, symbol_short, Address, Env, String, Symbol, Vec};
+use soroban_sdk::{
+    contracttype, symbol_short, Address, Env, IntoVal, String, Symbol, TryFromVal, Val, Vec,
+};
 
 // ── Storage keys ──────────────────────────────────────────────
 pub(crate) const RATE_LIMIT_CONFIG: Symbol = symbol_short!("RL_CFG");
 pub(crate) const RATE_LIMIT_WINDOW: Symbol = symbol_short!("RL_WIN");
 pub(crate) const RATE_LIMIT_COUNT: Symbol = symbol_short!("RL_CNT");
 pub(crate) const RATE_LIMIT_BYPASS: Symbol = symbol_short!("RL_BYP");
+/// Index of every address that currently holds a bypass grant.
+const RATE_LIMIT_BYPASS_INDEX: Symbol = symbol_short!("RL_BIDX");
+/// Index of every operation that currently has a rate limit configuration.
+const RATE_LIMIT_OPS_INDEX: Symbol = symbol_short!("RL_OIDX");
+
+/// Upper bound on bypass grants, so auditing them stays a bounded read.
+pub const MAX_BYPASS_ADDRESSES: u32 = 100;
+/// Upper bound on distinct configured operations.
+pub const MAX_CONFIGURED_OPERATIONS: u32 = 50;
 
 const TTL_THRESHOLD: u32 = 5184000;
 const TTL_EXTEND_TO: u32 = 10368000;
@@ -32,6 +43,51 @@ fn extend_ttl_bypass_key(env: &Env, key: &(Symbol, Address)) {
     env.storage()
         .persistent()
         .extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
+}
+
+// ── Bounded index helpers ────────────────────────────────────
+
+fn load_index<T>(env: &Env, key: &Symbol) -> Vec<T>
+where
+    T: IntoVal<Env, Val> + TryFromVal<Env, Val>,
+{
+    env.storage()
+        .persistent()
+        .get(key)
+        .unwrap_or_else(|| Vec::new(env))
+}
+
+/// Adds `item` to the index. O(n) with n <= `max`.
+/// Returns `false` when the index is full and `item` is not already present.
+fn index_insert<T>(env: &Env, key: &Symbol, item: &T, max: u32) -> bool
+where
+    T: Clone + IntoVal<Env, Val> + TryFromVal<Env, Val>,
+{
+    let mut index: Vec<T> = load_index(env, key);
+    if index.contains(item) {
+        return true;
+    }
+    if index.len() >= max {
+        return false;
+    }
+    index.push_back(item.clone());
+    env.storage().persistent().set(key, &index);
+    env.storage()
+        .persistent()
+        .extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
+    true
+}
+
+/// Removes `item` from the index, if present. O(n) with n <= the index bound.
+fn index_remove<T>(env: &Env, key: &Symbol, item: &T)
+where
+    T: IntoVal<Env, Val> + TryFromVal<Env, Val>,
+{
+    let mut index: Vec<T> = load_index(env, key);
+    if let Some(pos) = index.first_index_of(item) {
+        index.remove(pos);
+        env.storage().persistent().set(key, &index);
+    }
 }
 
 // ── Types ─────────────────────────────────────────────────────
@@ -77,11 +133,23 @@ pub fn get_rate_limit_config(env: &Env, operation: &String) -> Option<RateLimitC
     env.storage().persistent().get(&key)
 }
 
-/// Sets rate limit configuration for an operation
-pub fn set_rate_limit_config(env: &Env, config: &RateLimitConfig) {
+/// Sets rate limit configuration for an operation.
+///
+/// Returns `false`, storing nothing, when [`MAX_CONFIGURED_OPERATIONS`] distinct
+/// operations are already configured and this one is new.
+pub fn set_rate_limit_config(env: &Env, config: &RateLimitConfig) -> bool {
+    if !index_insert(
+        env,
+        &RATE_LIMIT_OPS_INDEX,
+        &config.operation,
+        MAX_CONFIGURED_OPERATIONS,
+    ) {
+        return false;
+    }
     let key = (RATE_LIMIT_CONFIG, config.operation.clone());
     env.storage().persistent().set(&key, config);
     extend_ttl_config_key(env, &key);
+    true
 }
 
 /// Gets the current rate limit window start time for an address and operation
@@ -129,15 +197,23 @@ pub fn has_rate_limit_bypass(env: &Env, address: &Address) -> bool {
     env.storage().persistent().get(&key).unwrap_or(false)
 }
 
-/// Sets rate limit bypass for an address
-pub fn set_rate_limit_bypass(env: &Env, address: &Address, bypass: bool) {
+/// Sets rate limit bypass for an address.
+///
+/// Returns `false`, granting nothing, when [`MAX_BYPASS_ADDRESSES`] grants
+/// already exist and this address is not one of them. Revoking always succeeds.
+pub fn set_rate_limit_bypass(env: &Env, address: &Address, bypass: bool) -> bool {
     let key = (RATE_LIMIT_BYPASS, address.clone());
     if bypass {
+        if !index_insert(env, &RATE_LIMIT_BYPASS_INDEX, address, MAX_BYPASS_ADDRESSES) {
+            return false;
+        }
         env.storage().persistent().set(&key, &true);
         extend_ttl_bypass_key(env, &key);
     } else {
         env.storage().persistent().remove(&key);
+        index_remove(env, &RATE_LIMIT_BYPASS_INDEX, address);
     }
+    true
 }
 
 // ── Rate Limit Logic ────────────────────────────────────────
@@ -214,35 +290,19 @@ pub fn get_rate_limit_status(
     })
 }
 
-/// Gets all rate limit configurations
+/// Gets all rate limit configurations. O(n) reads, n <= [`MAX_CONFIGURED_OPERATIONS`].
 pub fn get_all_rate_limit_configs(env: &Env) -> Vec<RateLimitConfig> {
-    // Note: This is a simplified implementation
-    // In a production system, you might want to maintain an index of all operations
     let mut configs = Vec::new(env);
-
-    // Common operations that might have rate limits
-    let mut operations = Vec::new(env);
-    operations.push_back(String::from_str(env, "add_record"));
-    operations.push_back(String::from_str(env, "get_record"));
-    operations.push_back(String::from_str(env, "grant_access"));
-    operations.push_back(String::from_str(env, "register_user"));
-
-    for i in 0..operations.len() {
-        if let Some(op) = operations.get(i) {
-            if let Some(config) = get_rate_limit_config(env, &op) {
-                configs.push_back(config);
-            }
+    for operation in load_index::<String>(env, &RATE_LIMIT_OPS_INDEX).iter() {
+        if let Some(config) = get_rate_limit_config(env, &operation) {
+            configs.push_back(config);
         }
     }
-
     configs
 }
 
-/// Gets addresses that have rate limit bypass
+/// Gets addresses that currently hold a rate limit bypass.
+/// Single read, at most [`MAX_BYPASS_ADDRESSES`] entries.
 pub fn get_rate_limit_bypass_addresses(env: &Env) -> Vec<Address> {
-    // Note: This is a simplified implementation
-    // In production, you might want to maintain an index
-    // This would need to be implemented with an index in a real system
-    // For now, return empty vector
-    Vec::new(env)
+    load_index(env, &RATE_LIMIT_BYPASS_INDEX)
 }

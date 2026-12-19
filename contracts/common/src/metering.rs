@@ -7,7 +7,7 @@
 //! If no metering contract is configured (i.e. the hook address is absent)
 //! the call is a no-op, preserving backward compatibility.
 
-use soroban_sdk::{contracttype, symbol_short, Address, Env, Symbol};
+use soroban_sdk::{contracttype, symbol_short, Address, Env, IntoVal, Symbol, Val, Vec};
 
 // ── Storage key ───────────────────────────────────────────────────────────────
 
@@ -36,7 +36,7 @@ pub enum MeteringOpType {
 /// ## Usage
 /// ```ignore
 /// let hook = MeteringHook::load(&env);
-/// hook.record(&env, &caller, MeteringOpType::Write);
+/// hook.record(&env, &tenant, MeteringOpType::Write);
 /// ```
 pub struct MeteringHook {
     pub contract: Option<Address>,
@@ -62,5 +62,27 @@ impl MeteringHook {
     /// Whether a metering contract has been configured.
     pub fn is_configured(&self) -> bool {
         self.contract.is_some()
+    }
+
+    /// Record one `op_type` operation for `tenant` with the metering contract.
+    ///
+    /// The current contract is the `caller` of `record_gas`; as the direct
+    /// invoker its authorization is implicit. Best-effort: a failure inside the
+    /// metering contract (unregistered tenant, exhausted quota, ...) is
+    /// swallowed so it never blocks the operation being metered. Does nothing
+    /// when no metering contract is configured.
+    pub fn record(&self, env: &Env, tenant: &Address, op_type: MeteringOpType) {
+        let Some(contract) = &self.contract else {
+            return;
+        };
+        let mut args = Vec::<Val>::new(env);
+        args.push_back(env.current_contract_address().into_val(env));
+        args.push_back(tenant.into_val(env));
+        args.push_back(op_type.into_val(env));
+        let _ = env.try_invoke_contract::<(), soroban_sdk::Error>(
+            contract,
+            &Symbol::new(env, "record_gas"),
+            args,
+        );
     }
 }

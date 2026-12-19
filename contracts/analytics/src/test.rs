@@ -5,7 +5,8 @@ use soroban_sdk::{symbol_short, testutils::Address as _, Address, Env, Vec};
 
 use crate::{
     homomorphic::{PaillierPrivateKey, PaillierPublicKey},
-    AnalyticsContract, AnalyticsContractClient, MetricDimensions, MetricValue, TrendPoint,
+    AnalyticsContract, AnalyticsContractClient, ContractError, MetricDimensions, MetricValue,
+    TrendPoint,
 };
 
 fn setup() -> (Env, AnalyticsContractClient<'static>, Address, Address) {
@@ -105,6 +106,79 @@ fn test_aggregate_records() {
     // Since our DP noise is simple seed-based, we can check if it's within a range if needed,
     // but for the sake of this test, we check if it's at least positive.
     assert!(value.sum > 0);
+}
+
+#[test]
+fn dp_params_default_until_the_admin_sets_them() {
+    let (_env, client, _admin, _aggregator) = setup();
+
+    let defaults = client.get_dp_params();
+    assert_eq!(defaults.epsilon, 1);
+    assert_eq!(defaults.sensitivity, 10);
+
+    client.set_dp_params(&5, &200);
+    let updated = client.get_dp_params();
+    assert_eq!(updated.epsilon, 5);
+    assert_eq!(updated.sensitivity, 200);
+}
+
+#[test]
+fn dp_params_outside_the_bounds_are_rejected_and_leave_the_old_values() {
+    let (_env, client, _admin, _aggregator) = setup();
+
+    assert_eq!(
+        client.try_set_dp_params(&0, &10),
+        Err(Ok(ContractError::InvalidInput))
+    );
+    assert_eq!(
+        client.try_set_dp_params(&11, &10),
+        Err(Ok(ContractError::InvalidInput))
+    );
+    assert_eq!(
+        client.try_set_dp_params(&1, &0),
+        Err(Ok(ContractError::InvalidInput))
+    );
+    assert_eq!(
+        client.try_set_dp_params(&1, &1_000_001),
+        Err(Ok(ContractError::InvalidInput))
+    );
+
+    let unchanged = client.get_dp_params();
+    assert_eq!(unchanged.epsilon, 1);
+    assert_eq!(unchanged.sensitivity, 10);
+}
+
+#[test]
+fn aggregate_noise_follows_the_configured_parameters() {
+    let (env, client, _admin, aggregator) = setup();
+    let kind = symbol_short!("DP_CNT");
+    let dims = MetricDimensions {
+        region: None,
+        age_band: None,
+        condition: None,
+        time_bucket: 1,
+    };
+    let mut records = Vec::new(&env);
+    records.push_back(client.encrypt(&10));
+    records.push_back(client.encrypt(&5));
+
+    // Epsilon 10 with sensitivity 5 gives a noise scale of zero, so the recorded sum is exact.
+    client.set_dp_params(&10, &5);
+    client.aggregate_records(&aggregator, &kind, &dims, &records);
+    assert_eq!(client.get_metric(&kind, &dims).sum, 15);
+
+    // Defaults (epsilon 1, sensitivity 10) keep the noise within plus or minus 10 of the exact sum.
+    let other = MetricDimensions {
+        time_bucket: 2,
+        ..dims.clone()
+    };
+    client.set_dp_params(&1, &10);
+    client.aggregate_records(&aggregator, &kind, &other, &records);
+    let noisy = client.get_metric(&kind, &other).sum;
+    assert!(
+        (5..=25).contains(&noisy),
+        "noisy sum {noisy} outside 15 +/- 10"
+    );
 }
 
 #[test]
@@ -229,6 +303,73 @@ fn test_paillier_key_update_invalidates_data() {
 }
 
 #[test]
+fn test_trend_accuracy_with_missing_data_points() {
+    let (env, client, _admin, aggregator) = setup();
+    let kind = symbol_short!("TREND");
+    let region = Some(symbol_short!("EU"));
+    let age_band = None;
+    let condition = None;
+
+    let mut records = Vec::new(&env);
+    records.push_back(client.encrypt(&4));
+    let populated = MetricDimensions {
+        region: region.clone(),
+        age_band: None,
+        condition: None,
+        time_bucket: 10,
+    };
+    client.aggregate_records(&aggregator, &kind, &populated, &records);
+
+    let trend = client.get_trend(&kind, &region, &age_band, &condition, &8, &12);
+    assert_eq!(trend.len(), 5);
+    assert_eq!(trend.get(0).unwrap().value.count, 0);
+    assert_eq!(trend.get(2).unwrap().value.count, 1);
+    assert_eq!(trend.get(4).unwrap().value.count, 0);
+}
+
+#[test]
+fn test_trend_time_series_boundaries() {
+    let (env, client, _admin, aggregator) = setup();
+    let kind = symbol_short!("BOUND");
+    let dims = None;
+
+    let empty = client.get_trend(&kind, &dims, &dims, &dims, &50, &49);
+    assert_eq!(empty.len(), 0);
+
+    let one = client.get_trend(&kind, &dims, &dims, &dims, &u64::MAX, &u64::MAX);
+    assert_eq!(one.len(), 1);
+    assert_eq!(one.get(0).unwrap().time_bucket, u64::MAX);
+}
+
+#[test]
+fn test_aggregated_output_does_not_expose_patient_identifiers() {
+    let (env, client, _admin, aggregator) = setup();
+    let kind = symbol_short!("PRIV");
+    let dims = MetricDimensions {
+        region: Some(symbol_short!("US")),
+        age_band: Some(symbol_short!("A18_39")),
+        condition: None,
+        time_bucket: 42,
+    };
+    let mut records = Vec::new(&env);
+    records.push_back(client.encrypt(&1));
+    records.push_back(client.encrypt(&1));
+
+    client.aggregate_records(&aggregator, &kind, &dims, &records);
+    let value = client.get_metric(&kind, &dims);
+
+    assert_eq!(value.count, 2);
+    assert_eq!(
+        value,
+        MetricValue {
+            count: 2,
+            sum: value.sum,
+            version: 1,
+        }
+    );
+}
+
+#[test]
 #[should_panic]
 fn test_unauthorized_dependency_update() {
     let env = Env::default();
@@ -248,4 +389,38 @@ fn test_unauthorized_dependency_update() {
 
     // Mallory tries to change aggregator
     client.set_aggregator(&mallory); // This should panic because Mallory is calling but admin is required
+}
+
+#[test]
+fn test_min_cohort_size_blocks_small_get_metric_and_get_trend() {
+    let (env, client, _admin, aggregator) = setup();
+    let kind = symbol_short!("COHORT");
+    let dims = MetricDimensions {
+        region: Some(symbol_short!("EU")),
+        age_band: None,
+        condition: None,
+        time_bucket: 10,
+    };
+
+    assert_eq!(client.try_set_min_cohort(&kind, &-1), Err(Ok(ContractError::InvalidInput)));
+    client.set_min_cohort(&kind, &3);
+    assert_eq!(client.get_min_cohort(&kind), 3);
+
+    let mut batch = Vec::new(&env);
+    batch.push_back(client.encrypt(&1));
+    batch.push_back(client.encrypt(&1));
+    client.aggregate_records(&aggregator, &kind, &dims, &batch);
+
+    assert_eq!(client.try_get_metric(&kind, &dims), Err(Ok(ContractError::CohortTooSmall)));
+    assert_eq!(
+        client.try_get_trend(&kind, &Some(symbol_short!("EU")), &None, &None, &10, &10),
+        Err(Ok(ContractError::CohortTooSmall))
+    );
+
+    let mut one_more = Vec::new(&env);
+    one_more.push_back(client.encrypt(&1));
+    client.aggregate_records(&aggregator, &kind, &dims, &one_more);
+
+    assert_eq!(client.get_metric(&kind, &dims).count, 3);
+    assert_eq!(client.get_trend(&kind, &Some(symbol_short!("EU")), &None, &None, &10, &10).len(), 1);
 }

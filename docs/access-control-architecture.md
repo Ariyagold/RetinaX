@@ -436,6 +436,17 @@ PolicyConditions {
 All conditions must pass for policy to grant access
 ```
 
+### 5.3 Combining Multiple Policies
+
+`create_access_policy` records every policy ID in an index (`ACC_PIDX`), so a policy created under **any** ID is evaluated; there are no reserved IDs. `evaluate_access_policies` combines them with a **permit-overrides** rule:
+
+| Configured policies | Result |
+|---------------------|--------|
+| none | allowed (consent and grants alone decide) |
+| one or more | allowed if **any** enabled policy permits; denied if none does |
+
+At most `MAX_ACCESS_POLICIES` (32) distinct policies exist; creating a 33rd returns `InvalidInput`, while re-creating an existing ID replaces it and does not use a slot. Evaluation reads at most 32 policies and stops at the first that permits. Policies created before the index existed are not in it; re-run `create_access_policy` with the same ID to include them.
+
 ---
 
 ## 6. Policy Engine Integration
@@ -618,6 +629,7 @@ END
 | `("ACL_GRP", name)` | AclGroup | Named group definition |
 | `("USR_GRPS", user)` | Vec<String> | Groups user belongs to |
 | `("ACC_POL", id)` | AccessPolicy | ABAC policy definition |
+| `"ACC_PIDX"` | Vec<String> | Index of all policy IDs (at most 32) |
 | `("USER_CRED", user)` | CredentialType | User's verified credential |
 | `("REC_SENS", record_id)` | SensitivityLevel | Record sensitivity classification |
 | `("CONSENT", patient, grantee)` | ConsentGrant | Consent grant agreement |
@@ -762,4 +774,4 @@ Combine with the system's rate limiting to prevent abuse of access checks or del
 
 - [RBAC Quick Reference](rbac-quick-reference.md)
 - [contracts/vision_records/src/rbac.rs](../contracts/vision_records/src/rbac.rs) - Implementation
-- [contracts/vision_records/tests/test_rbac.rs](../contracts/vision_records/tests/test_rbac.rs) - Test suite
+- [contracts/vision_records/tests/rbac.rs](../contracts/vision_records/tests/rbac.rs) - Test suite

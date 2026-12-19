@@ -108,6 +108,7 @@
 //! - `("ACL_GRP", group_name)` → AclGroup
 //! - `("USR_GRPS", user)` → Vec<String> (groups user belongs to)
 //! - `("ACC_POL", policy_id)` → AccessPolicy
+//! - `"ACC_PIDX"` → Vec<String> (index of every policy ID, at most [`MAX_ACCESS_POLICIES`])
 //! - `("USER_CRED", user)` → CredentialType
 //! - `("REC_SENS", record_id)` → SensitivityLevel
 
@@ -126,6 +127,13 @@ const TTL_EXTEND_TO: u32 = 10368000;
 /// `ACC_POL`) and event payloads, so they are bounded to keep ledger entries
 /// and event sizes small.
 pub const MAX_RBAC_STRING_LEN: u32 = 64;
+
+/// Maximum number of distinct ABAC policies. Every access check evaluates at
+/// most this many policies, so the per-call cost stays bounded.
+pub const MAX_ACCESS_POLICIES: u32 = 32;
+
+/// Index of the IDs of all stored ABAC policies.
+const ACCESS_POLICY_INDEX: Symbol = symbol_short!("ACC_PIDX");
 
 /// Reject empty or oversized RBAC identifiers with `InvalidInput`.
 fn validate_rbac_string(value: &String) -> Result<(), ContractError> {
@@ -231,7 +239,7 @@ fn extend_ttl_delegation_key(env: &Env, key: &(soroban_sdk::Symbol, Address, Add
         .extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
-/// Core permissions in the Teye system.
+/// Core permissions in the RetinaX system.
 ///
 /// These represent the fundamental operations users can perform. Permissions are granted
 /// through roles, custom grants, delegations, or group membership.
@@ -251,7 +259,7 @@ pub enum Permission {
     SystemAdmin = 5,
 }
 
-/// User roles in the Teye system.
+/// User roles in the RetinaX system.
 ///
 /// Roles form a hierarchy where higher roles typically inherit permissions from lower roles.
 /// Each role carries a set of base permissions that users in that role automatically receive.
@@ -484,6 +492,19 @@ pub fn get_active_assignment(env: &Env, user: &Address) -> Option<RoleAssignment
         }
     }
     None
+}
+
+/// Removes an expired role assignment for one user.
+/// Returns true when the assignment was removed.
+pub fn purge_expired_role_assignment(env: &Env, user: &Address) -> bool {
+    let key = user_assignment_key(user);
+    if let Some(assignment) = env.storage().persistent().get::<_, RoleAssignment>(&key) {
+        if assignment.expires_at > 0 && assignment.expires_at <= env.ledger().timestamp() {
+            env.storage().persistent().remove(&key);
+            return true;
+        }
+    }
+    false
 }
 
 /// Grant a custom permission to a user.
@@ -1186,19 +1207,28 @@ pub fn evaluate_policy(env: &Env, policy: &AccessPolicy, context: &PolicyContext
     true
 }
 
-/// Evaluate all applicable policies for a user and resource
+/// Evaluate every configured ABAC policy for a user and resource.
+///
+/// Combination rule (permit-overrides):
+/// - no policy configured: allowed, so consent and grants are not blocked;
+/// - otherwise: allowed if **any** enabled policy permits, denied if none does.
+///
+/// Policies are read from the policy index, so cost is O(n) storage reads with
+/// n <= [`MAX_ACCESS_POLICIES`], stopping at the first permitting policy.
 pub fn evaluate_access_policies(
     env: &Env,
     user: &Address,
     resource_id: Option<u64>,
     patient: Option<Address>,
 ) -> bool {
-    // Get all policies (in a real implementation, you might want to index policies by user/resource)
-    // For now, we'll check a few default policy IDs
-    let mut default_policy_ids = Vec::new(env);
-    default_policy_ids.push_back(String::from_str(env, "default_medical_access"));
-    default_policy_ids.push_back(String::from_str(env, "emergency_access"));
-    default_policy_ids.push_back(String::from_str(env, "research_access"));
+    let policy_ids: Vec<String> = env
+        .storage()
+        .persistent()
+        .get(&ACCESS_POLICY_INDEX)
+        .unwrap_or_else(|| Vec::new(env));
+    if policy_ids.is_empty() {
+        return true;
+    }
 
     let context = PolicyContext {
         user: user.clone(),
@@ -1206,27 +1236,12 @@ pub fn evaluate_access_policies(
         patient,
         current_time: env.ledger().timestamp(),
     };
-    let mut found_policy = false;
-
-    for i in 0..default_policy_ids.len() {
-        if let Some(policy_id) = default_policy_ids.get(i) {
-            let key = access_policy_key(&policy_id);
-            if let Some(policy) = env.storage().persistent().get::<_, AccessPolicy>(&key) {
-                found_policy = true;
-                if evaluate_policy(env, &policy, &context) {
-                    return true;
-                }
-            }
-        }
-    }
-
-    // Backward-compatible default: if no ABAC policies are configured,
-    // don't block otherwise valid consent/access grants.
-    if !found_policy {
-        return true;
-    }
-
-    false
+    policy_ids.iter().any(|policy_id| {
+        env.storage()
+            .persistent()
+            .get::<_, AccessPolicy>(&access_policy_key(&policy_id))
+            .is_some_and(|policy| evaluate_policy(env, &policy, &context))
+    })
 }
 
 /// Set a user's credential type. `caller` must hold `SystemAdmin`.
@@ -1258,7 +1273,8 @@ pub fn set_record_sensitivity(env: &Env, record_id: u64, sensitivity: Sensitivit
 
 /// Create or replace an enabled ABAC access policy. `caller` must hold
 /// `SystemAdmin`; `policy_id` and `name` must be 1 to [`MAX_RBAC_STRING_LEN`]
-/// bytes. Publishes `POL_CRT`.
+/// bytes. Fails with `InvalidInput` when [`MAX_ACCESS_POLICIES`] distinct
+/// policies already exist and `policy_id` is new. Publishes `POL_CRT`.
 pub fn create_access_policy(
     env: &Env,
     caller: &Address,
@@ -1272,6 +1288,26 @@ pub fn create_access_policy(
     }
     validate_rbac_string(&policy_id)?;
     validate_rbac_string(&name)?;
+
+    let mut policy_ids: Vec<String> = env
+        .storage()
+        .persistent()
+        .get(&ACCESS_POLICY_INDEX)
+        .unwrap_or_else(|| Vec::new(env));
+    if !policy_ids.contains(&policy_id) {
+        if policy_ids.len() >= MAX_ACCESS_POLICIES {
+            return Err(ContractError::InvalidInput);
+        }
+        policy_ids.push_back(policy_id.clone());
+        env.storage()
+            .persistent()
+            .set(&ACCESS_POLICY_INDEX, &policy_ids);
+    }
+    env.storage().persistent().extend_ttl(
+        &ACCESS_POLICY_INDEX,
+        TTL_THRESHOLD,
+        TTL_EXTEND_TO,
+    );
 
     let policy = AccessPolicy {
         id: policy_id.clone(),
@@ -1306,14 +1342,14 @@ pub struct ConsentGrant {
 
 // ======================== Policy Engine Integration ========================
 
-/// Builds an [`teye_common::policy_dsl::EvalContext`] from the existing RBAC
+/// Builds an [`retinax_common::policy_dsl::EvalContext`] from the existing RBAC
 /// context, populating subject attributes (role, credential) automatically.
 pub fn build_eval_context(
     env: &Env,
     user: &Address,
     action: &str,
     resource_id: Option<u64>,
-) -> teye_common::policy_dsl::EvalContext {
+) -> retinax_common::policy_dsl::EvalContext {
     let mut attr_keys = Vec::new(env);
     let mut attr_vals = Vec::new(env);
 
@@ -1369,7 +1405,7 @@ pub fn build_eval_context(
         None => String::from_str(env, "global"),
     };
 
-    teye_common::policy_dsl::EvalContext {
+    retinax_common::policy_dsl::EvalContext {
         subject: user.clone(),
         resource_id: res_id_str,
         action: String::from_str(env, action),
@@ -1400,13 +1436,13 @@ pub fn simulate_policy_check(
     user: &Address,
     action: &str,
     resource_id: Option<u64>,
-) -> teye_common::policy_dsl::SimulationResult {
+) -> retinax_common::policy_dsl::SimulationResult {
     let permitted = check_policy_engine(env, user, action, resource_id);
-    teye_common::policy_dsl::SimulationResult {
+    retinax_common::policy_dsl::SimulationResult {
         verdict: if permitted {
-            teye_common::policy_dsl::SimulationVerdict::Permitted
+            retinax_common::policy_dsl::SimulationVerdict::Permitted
         } else {
-            teye_common::policy_dsl::SimulationVerdict::Denied
+            retinax_common::policy_dsl::SimulationVerdict::Denied
         },
         matched_policy: Vec::new(env),
         evaluated_count: 0,
