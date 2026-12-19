@@ -88,7 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - N/A
 
 ### Fixed
-- N/A
+- `deploy.sh --admin` now proposes the two-step admin handoff for supported contracts and prints the command the permanent admin must run to accept it; unsupported contracts are explicitly skipped.
 
 ### Security
 - N/A
