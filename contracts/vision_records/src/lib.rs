@@ -381,6 +381,17 @@ impl VisionRecordsContract {
         Ok(())
     }
 
+    /// Replaces this contract's Wasm with an already-uploaded build, keeping
+    /// storage. Admin only; in production the admin is the timelock.
+    pub fn upgrade(
+        env: Env,
+        caller: Address,
+        new_wasm_hash: soroban_sdk::BytesN<32>,
+    ) -> Result<(), ContractError> {
+        teye_common::upgrade::upgrade_contract(&env, &caller, new_wasm_hash)
+            .map_err(|_| ContractError::Unauthorized)
+    }
+
     /// Get the admin address
     pub fn get_admin(env: Env) -> Result<Address, ContractError> {
         match env.storage().instance().get(&ADMIN) {
@@ -1452,6 +1463,9 @@ mod test_diagnostic_image_metadata;
 
 #[cfg(test)]
 mod test_emergency_report;
+
+#[cfg(test)]
+mod test_upgrade;
 
 #[cfg(test)]
 mod test_empty_record;
