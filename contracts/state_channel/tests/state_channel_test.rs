@@ -24,7 +24,7 @@ fn test_channel_open_close_lifecycle() {
     client.initialize(&admin, &vision_records);
 
     // Open channel
-    let channel_id = client.open_channel(&patient, &provider, &1000);
+    let channel_id = client.open_channel(&patient, &provider, &1000, &BytesN::from_array(&env, &[1u8; 32]), &BytesN::from_array(&env, &[2u8; 32]));
     assert!(channel_id > 0);
 }
 
@@ -42,7 +42,7 @@ fn test_state_updates_with_signature_verification() {
     let provider = Address::generate(&env);
 
     client.initialize(&admin, &vision_records);
-    let channel_id = client.open_channel(&patient, &provider, &1000);
+    let channel_id = client.open_channel(&patient, &provider, &1000, &BytesN::from_array(&env, &[1u8; 32]), &BytesN::from_array(&env, &[2u8; 32]));
 
     // Mock signatures for cooperative close
     let patient_sig = BytesN::random(&env);
@@ -68,7 +68,7 @@ fn test_dispute_initiation_and_resolution() {
     let provider = Address::generate(&env);
 
     client.initialize(&admin, &vision_records);
-    let channel_id = client.open_channel(&patient, &provider, &1000);
+    let channel_id = client.open_channel(&patient, &provider, &1000, &BytesN::from_array(&env, &[1u8; 32]), &BytesN::from_array(&env, &[2u8; 32]));
 
     // Unilateral close initiates dispute
     let result = client.try_unilateral_close(&channel_id, &patient);
@@ -94,7 +94,7 @@ fn test_settlement_finality() {
     let provider = Address::generate(&env);
 
     client.initialize(&admin, &vision_records);
-    let channel_id = client.open_channel(&patient, &provider, &1000);
+    let channel_id = client.open_channel(&patient, &provider, &1000, &BytesN::from_array(&env, &[1u8; 32]), &BytesN::from_array(&env, &[2u8; 32]));
 
     // Attempt settlement
     let result = client.try_settle(&channel_id);
@@ -134,7 +134,7 @@ fn test_channel_rebalance() {
     let provider = Address::generate(&env);
 
     client.initialize(&admin, &vision_records);
-    let channel_id = client.open_channel(&patient, &provider, &1000);
+    let channel_id = client.open_channel(&patient, &provider, &1000, &BytesN::from_array(&env, &[1u8; 32]), &BytesN::from_array(&env, &[2u8; 32]));
 
     // Test rebalance
     let patient_sig = BytesN::random(&env);
@@ -158,6 +158,6 @@ fn test_multi_hop_channel() {
     let intermediary = Address::generate(&env);
 
     client.initialize(&admin, &vision_records);
-    let channel_id = client.open_multi_hop(&patient, &provider, &intermediary, &1000);
+    let channel_id = client.open_multi_hop(&patient, &provider, &intermediary, &1000, &BytesN::from_array(&env, &[1u8; 32]), &BytesN::from_array(&env, &[2u8; 32]));
     assert!(channel_id > 0);
 }
