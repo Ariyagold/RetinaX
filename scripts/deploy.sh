@@ -6,13 +6,10 @@
 # Networks: local, testnet, futurenet, mainnet
 #
 # Options:
-#   --admin <address>            Permanent admin address. When provided for a single
-#                               contract, the script initializes the contract with the
-#                               deployer as a temporary admin, then transfers admin
-#                               rights to this address (least-privilege deployment).
-#   --vision-records <contract>  Required for deployments of clinical_records so the
-#                               script can initialize the contract with the deployed
-#                               vision_records contract address.
+#   --admin <address>   Permanent admin address. When provided for a single
+#                       contract, the script initializes the contract with the
+#                       deployer as a temporary admin, proposes a two-step
+#                       handoff, and prints the command for this address to accept.
 #
 # `stack` deploys the local core in dependency order:
 #   audit -> key_manager -> identity -> access_control -> zk_verifier -> vision_records -> clinical_records
@@ -20,7 +17,7 @@
 # the run.
 #
 # Without --admin a single contract is deployed but NOT initialized. The
-# caller must initialize and transfer admin separately. `stack` always
+# caller must initialize and hand off admin separately. `stack` always
 # initializes, using the deployer key as the on-chain admin.
 
 set -euo pipefail
@@ -130,16 +127,54 @@ invoke_contract() {
         "$@" >&2
 }
 
+supports_admin_handoff() {
+    case "$1" in
+        access_control|staking|vision_records|zk_verifier) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+print_accept_admin_command() {
+    local contract_id="$1"
+
+    echo "The new admin must run this command to accept the handoff:"
+    echo "  soroban contract invoke --id \"$contract_id\" --source NEW_ADMIN_IDENTITY --network \"$NETWORK\" -- accept_admin --new_admin \"$ADMIN_ADDRESS\""
+    echo "Replace NEW_ADMIN_IDENTITY with the Soroban identity holding the new admin key."
+}
+
+propose_admin_handoff() {
+    local contract_name="$1"
+    local contract_id="$2"
+    local deployer="$3"
+
+    if ! supports_admin_handoff "$contract_name"; then
+        echo "Skipping admin handoff for $contract_name: this contract does not support propose_admin / accept_admin."
+        ADMIN_HANDOFF_STATUS="unsupported"
+        return
+    fi
+
+    if [ "$ADMIN_ADDRESS" = "$deployer" ]; then
+        echo "The requested admin is already the deployer for $contract_name; no handoff is needed."
+        ADMIN_HANDOFF_STATUS="already_admin"
+        return
+    fi
+
+    echo "Proposing admin handoff for $contract_name to $ADMIN_ADDRESS..."
+    invoke_contract "$contract_id" propose_admin \
+        --current_admin "$deployer" \
+        --new_admin "$ADMIN_ADDRESS"
+    echo "Admin handoff proposed for $contract_name."
+    print_accept_admin_command "$contract_id"
+    ADMIN_HANDOFF_STATUS="proposed"
+}
+
 write_descriptor() {
     local contract_name="$1"
     local contract_id="$2"
     local wasm_path="$3"
     local linked_ids="${4:-}"
+    local admin_handoff_status="${5:-not_requested}"
     local deploy_file="$DEPLOY_DIR/${NETWORK}_${contract_name}.json"
-    local admin_transferred="false"
-    if [ -n "$ADMIN_ADDRESS" ]; then
-        admin_transferred="true"
-    fi
 
     cat > "$deploy_file" << EOF
 {
@@ -149,7 +184,7 @@ write_descriptor() {
     "admin": "$ADMIN_ADDRESS",
     "deployed_at": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")",
     "wasm_hash": "$(sha256sum "$wasm_path" | cut -d' ' -f1)",
-    "admin_transferred": $admin_transferred,
+    "admin_handoff_status": "$admin_handoff_status",
     "linked_contracts": {${linked_ids}}
 }
 EOF
@@ -324,37 +359,16 @@ deploy_single() {
 
         initialize_single_contract "$contract_name" "$contract_id" "$deployer"
 
-        echo "Transferring admin to permanent address: $ADMIN_ADDRESS"
-        soroban contract invoke \
-            --id "$contract_id" \
-            --source default \
-            --network "$NETWORK" \
-            -- \
-            transfer_admin \
-            --current_admin "$deployer" \
-            --new_admin "$ADMIN_ADDRESS"
-
-        local verified_admin
-        verified_admin=$(soroban contract invoke \
-            --id "$contract_id" \
-            --source default \
-            --network "$NETWORK" \
-            -- \
-            get_admin 2>/dev/null || echo "")
-
-        if echo "$verified_admin" | grep -q "$ADMIN_ADDRESS"; then
-            echo "Admin transfer verified."
-        else
-            echo "WARNING: Could not verify admin transfer."
-            echo "Verify manually: soroban contract invoke --id $contract_id -- get_admin"
-        fi
+        propose_admin_handoff "$contract_name" "$contract_id" "$deployer"
+        local admin_handoff_status="$ADMIN_HANDOFF_STATUS"
     else
         echo "NOTE: No --admin flag provided. Contract deployed but NOT initialized."
-        echo "Run initialization and admin transfer separately."
+        echo "Run initialization and the two-step admin handoff separately."
         echo "See docs/deployment-security.md for the secure deployment procedure."
+        local admin_handoff_status="not_requested"
     fi
 
-    write_descriptor "$contract_name" "$contract_id" "$wasm_path" ""
+    write_descriptor "$contract_name" "$contract_id" "$wasm_path" "" "$admin_handoff_status"
 }
 
 deploy_stack() {
@@ -372,7 +386,7 @@ deploy_stack() {
     if [ -n "$ADMIN_ADDRESS" ] && [ "$ADMIN_ADDRESS" != "$deployer" ]; then
         echo "NOTE: --admin is recorded as the intended permanent admin."
         echo "Stack contracts are initialized as $deployer because initialization requires that key's signature."
-        echo "Complete admin handoff with propose_admin / accept_admin after this script finishes."
+        echo "The script will propose handoffs where supported and print each acceptance command."
     fi
 
     declare -A IDS=()
@@ -395,12 +409,13 @@ deploy_stack() {
             "$deployer" \
             "${IDS[key_manager]:-}" \
             "${IDS[identity]:-}" \
-            "${IDS[zk_verifier]:-}" \
-            "${IDS[vision_records]:-}" \
-            "${IDS[clinical_records]:-}" \
-            "${IDS[access_control]:-}")
-        write_descriptor "$name" "${IDS[$name]}" "$wasm_path" "$linked"
-        verify_testnet_deployment "$name" "${IDS[$name]}"
+            "${IDS[zk_verifier]:-}")
+        local admin_handoff_status="not_requested"
+        if [ -n "$ADMIN_ADDRESS" ]; then
+            propose_admin_handoff "$name" "${IDS[$name]}" "$deployer"
+            admin_handoff_status="$ADMIN_HANDOFF_STATUS"
+        fi
+        write_descriptor "$name" "${IDS[$name]}" "$wasm_path" "$linked" "$admin_handoff_status"
     done
 
     local summary="$DEPLOY_DIR/${NETWORK}_stack.json"

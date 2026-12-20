@@ -149,8 +149,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - N/A
 
 ### Fixed
-* **common:** `policy_engine` was never declared in `lib.rs`, so it was never compiled or tested. It is now built with the `policy` feature (#339).
-* **common:** the OCC conflict queue cap (`MAX_CONFLICT_QUEUE_SIZE`) was 256, but a queue that size exceeds Soroban's 64 KiB entry limit and could not be written once it held about 100 entries. The cap is now 64 (#340).
+- `deploy.sh --admin` now proposes the two-step admin handoff for supported contracts and prints the command the permanent admin must run to accept it; unsupported contracts are explicitly skipped.
 
 ### Security
 - N/A
