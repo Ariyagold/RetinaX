@@ -207,6 +207,17 @@ fn set_keys(env: &Env, did: &String, keys: &Vec<DidKey>) {
         .set(&(Symbol::new(env, DID_KEYS_PREFIX), did.clone()), keys);
 }
 
+/// Removes every verification key registered on a DID and returns how many
+/// were removed. Used when control of the DID moves to a recovered account,
+/// since the keys were registered by the account that was lost.
+pub fn clear_keys(env: &Env, did: &String) -> u32 {
+    let removed = get_keys(env, did).len();
+    env.storage()
+        .persistent()
+        .remove(&(Symbol::new(env, DID_KEYS_PREFIX), did.clone()));
+    removed
+}
+
 fn set_services(env: &Env, did: &String, services: &Vec<DidService>) {
     env.storage()
         .persistent()

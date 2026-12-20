@@ -2,6 +2,7 @@
 
 ### Features
 
+* **identity:** `execute_recovery` moves DID control to the recovered account, removes verification keys registered by the lost account and emits `ID_DCTRL`; the old account can no longer update the DID ([#599](https://github.com/RetinaX-Org/RetinaX/issues/599)).
 * **ai_integration:** require clinician sign-off via access_control before analysis results are final (#619).
 * **analytics:** enforce admin-configured minimum cohort size on metric and trend views (#620).
 * **ai_integration:** add time-decayed provider reputation (#464).
