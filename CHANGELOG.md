@@ -2,6 +2,7 @@
 
 ### Features
 
+* **emr_bridge, metering, ai_integration, audit:** add paginated views `list_providers_page`, `get_patient_exchanges_page`, `list_tenants_page`, `get_flagged_requests_page` and `get_entries_page` (`start`, `limit`, at most 100 per page); the unbounded views stay for one release and are tested with 1,000 items ([#608](https://github.com/RetinaX-Org/RetinaX/issues/608)).
 * **identity:** `execute_recovery` moves DID control to the recovered account, removes verification keys registered by the lost account and emits `ID_DCTRL`; the old account can no longer update the DID ([#599](https://github.com/RetinaX-Org/RetinaX/issues/599)).
 * **ai_integration:** require clinician sign-off via access_control before analysis results are final (#619).
 * **analytics:** enforce admin-configured minimum cohort size on metric and trend views (#620).

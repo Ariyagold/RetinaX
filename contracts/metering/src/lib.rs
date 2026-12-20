@@ -46,6 +46,21 @@ use soroban_sdk::{
 
 // ── Storage keys ──────────────────────────────────────────────────────────────
 
+/// Largest page any `*_page` view returns, whatever `limit` the caller asks for.
+pub const MAX_PAGE_SIZE: u32 = 100;
+
+/// Slice `[start, start + min(limit, MAX_PAGE_SIZE))` out of `items`, clamped to its length.
+fn page_bounds(len: u32, start: u32, limit: u32) -> Option<(u32, u32)> {
+    if start >= len {
+        return None;
+    }
+    let end = start.saturating_add(limit.min(MAX_PAGE_SIZE)).min(len);
+    if end <= start {
+        return None;
+    }
+    Some((start, end))
+}
+
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const INITIALIZED: Symbol = symbol_short!("INIT");
 const TENANT_KEY: Symbol = symbol_short!("TENANT");
@@ -791,7 +806,16 @@ impl MeteringContract {
 
     // ── Query helpers ─────────────────────────────────────────────────────────
 
-    /// Return the list of all registered tenant addresses.
+    /// One page of registered tenant addresses, at most `MAX_PAGE_SIZE` per call.
+    pub fn list_tenants_page(env: Env, start: u32, limit: u32) -> Vec<Address> {
+        let tenants = Self::list_tenants(env.clone());
+        match page_bounds(tenants.len(), start, limit) {
+            Some((a, b)) => tenants.slice(a..b),
+            None => Vec::new(&env),
+        }
+    }
+
+    /// Return the list of all registered tenant addresses. Unbounded: prefer `list_tenants_page`.
     pub fn list_tenants(env: Env) -> Vec<Address> {
         env.storage()
             .persistent()

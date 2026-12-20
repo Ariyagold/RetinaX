@@ -60,6 +60,21 @@ use types::{
 };
 
 /// Storage keys
+/// Largest page any `*_page` view returns, whatever `limit` the caller asks for.
+pub const MAX_PAGE_SIZE: u32 = 100;
+
+/// Slice `[start, start + min(limit, MAX_PAGE_SIZE))` out of `items`, clamped to its length.
+fn page_bounds(len: u32, start: u32, limit: u32) -> Option<(u32, u32)> {
+    if start >= len {
+        return None;
+    }
+    let end = start.saturating_add(limit.min(MAX_PAGE_SIZE)).min(len);
+    if end <= start {
+        return None;
+    }
+    Some((start, end))
+}
+
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const INITIALIZED: Symbol = symbol_short!("INIT");
 const RETRIES: Symbol = symbol_short!("RETRIES");
@@ -261,7 +276,16 @@ impl EmrBridgeContract {
         Ok(provider)
     }
 
-    /// List all registered provider IDs
+    /// One page of registered provider IDs, at most `MAX_PAGE_SIZE` per call.
+    pub fn list_providers_page(env: Env, start: u32, limit: u32) -> Vec<String> {
+        let providers = Self::list_providers(env.clone());
+        match page_bounds(providers.len(), start, limit) {
+            Some((a, b)) => providers.slice(a..b),
+            None => Vec::new(&env),
+        }
+    }
+
+    /// List all registered provider IDs. Unbounded: prefer `list_providers_page`.
     pub fn list_providers(env: Env) -> Vec<String> {
         let list_key = symbol_short!("PRV_LIST");
         let providers: Vec<String> = env
@@ -449,7 +473,21 @@ impl EmrBridgeContract {
         Ok(record)
     }
 
-    /// Get all exchange IDs for a patient
+    /// One page of a patient's exchange IDs, at most `MAX_PAGE_SIZE` per call.
+    pub fn get_patient_exchanges_page(
+        env: Env,
+        patient_id: String,
+        start: u32,
+        limit: u32,
+    ) -> Vec<String> {
+        let exchanges = Self::get_patient_exchanges(env.clone(), patient_id);
+        match page_bounds(exchanges.len(), start, limit) {
+            Some((a, b)) => exchanges.slice(a..b),
+            None => Vec::new(&env),
+        }
+    }
+
+    /// Get all exchange IDs for a patient. Unbounded: prefer `get_patient_exchanges_page`.
     pub fn get_patient_exchanges(env: Env, patient_id: String) -> Vec<String> {
         let patient_ex_key = (symbol_short!("PAT_EX"), patient_id);
         let exchanges: Vec<String> = env
