@@ -35,6 +35,26 @@ The `audit` job runs [`cargo-audit`](https://github.com/RustSec/rustsec/tree/mai
     - The impacted crate and version
     - The mitigation or compensating controls
 
+### Accepted advisories
+
+Some advisories sit in crates that `soroban-sdk` and `soroban-env-host` pin, and
+can't be bumped on their own without breaking the build. They are ignored in
+`.cargo/audit.toml` (cargo-audit) and `deny.toml` (cargo-deny), each with a
+written reason. Keep both lists the same, and remove an entry as soon as an SDK
+release drops the affected version.
+
+| Advisory | Crate | Path | Why it is accepted |
+|---|---|---|---|
+| RUSTSEC-2026-0387 | `crypto-bigint 0.5.5` | `k256` → `soroban-env-host` | Host-side only (tests, tooling); not in the deployed wasm32 contracts |
+| RUSTSEC-2026-0620 | `curve25519-dalek 4.1.3` | `ed25519-dalek` → `soroban-env-host` | Host-side only; affects the AVX-512 backend, which is not selected by default |
+| RUSTSEC-2026-0574 … 0582 | `heapless 0.8.0` | `stellar-strkey 0.0.16` → `soroban-sdk` | `stellar-strkey` only uses `heapless::Vec<u8>` and `String`; the affected types are not reachable |
+
+As of December 2026, no `soroban-sdk` release (checked up to 30.1.0, with
+`soroban-env-host` 30.0.1) moves past these versions, so upgrading the SDK does
+not clear them (#647). Advisories that do have compatible fixes are cleared by
+updating `Cargo.lock` instead (for example `serde_json` 1.0.157, `anyhow`
+1.0.105, `rustix` 1.1.6, `rand` 0.8.6).
+
 ## Security-Focused Clippy Lints
 
 The `clippy-security` job runs `cargo clippy` with a stricter set of lints aimed at catching risky patterns:
