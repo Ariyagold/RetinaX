@@ -32,6 +32,7 @@ fn create_master_key(
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(env),
     };
     let key_bytes = soroban_sdk::BytesN::from_array(env, &[7; 32]);

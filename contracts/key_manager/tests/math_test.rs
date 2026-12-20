@@ -21,6 +21,7 @@ fn create_master_key(env: &Env, client: &KeyManagerContractClient, admin: &Addre
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(env),
     };
     let key_bytes = BytesN::from_array(env, &[1; 32]);

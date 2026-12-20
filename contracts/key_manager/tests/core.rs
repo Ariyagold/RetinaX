@@ -39,6 +39,7 @@ fn test_rotation_preserves_versions() {
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
 
@@ -74,6 +75,7 @@ fn test_recovery_flow() {
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
 
@@ -103,6 +105,7 @@ fn test_policy_enforcement() {
         max_uses: 1,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: ops,
     };
 
@@ -127,6 +130,7 @@ fn test_hierarchy_validation() {
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
 
@@ -164,6 +168,7 @@ fn test_recovery_cooldown_is_enforced_before_execution() {
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
 
@@ -203,6 +208,7 @@ fn test_only_designated_guardians_can_start_and_approve_recovery() {
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
 
