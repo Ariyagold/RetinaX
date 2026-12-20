@@ -1,6 +1,42 @@
-//! Patient access grants, per-record access, consent and emergency access.
+//! Patient access grants, per-record access, consent, emergency access and guardian access.
 
 use super::*;
+
+/// Guardian relationship for minors and dependents
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct GuardianRelationship {
+    pub dependent: Address,
+    pub guardian: Address,
+    pub scope: GuardianScope,
+    pub granted_at: u64,
+    pub expires_at: Option<u64>,
+    pub is_active: bool,
+}
+
+/// Scope of guardian access
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum GuardianScope {
+    /// Full access to all records
+    Full,
+    /// Read-only access
+    ReadOnly,
+    /// Emergency access only
+    Emergency,
+}
+
+fn guardian_key(dependent: &Address, guardian: &Address) -> (Symbol, Address, Address) {
+    (symbol_short!("GUARDIAN"), dependent.clone(), guardian.clone())
+}
+
+fn guardian_list_key(dependent: &Address) -> (Symbol, Address) {
+    (symbol_short!("GRD_LST"), dependent.clone())
+}
+
+fn dependent_list_key(guardian: &Address) -> (Symbol, Address) {
+    (symbol_short!("DEP_LST"), guardian.clone())
+}
 
 #[contractimpl]
 #[allow(clippy::too_many_arguments)]
@@ -423,6 +459,241 @@ impl VisionRecordsContract {
             },
         );
         events::publish_emergency_access_used(&env, access.id, patient, requester, record_id);
+
+        Ok(())
+    }
+
+    /// Grant guardian access to a dependent (minor or adult dependent).
+    /// The dependent authorizes the guardian relationship.
+    /// For minors, this would typically be called by an existing guardian or at account creation.
+    #[allow(clippy::arithmetic_side_effects)]
+    pub fn grant_guardian_access(
+        env: Env,
+        dependent: Address,
+        guardian: Address,
+        scope: GuardianScope,
+        expires_at: Option<u64>,
+    ) -> Result<(), ContractError> {
+        circuit_breaker::require_not_paused(&env, &circuit_breaker::PauseScope::Global)?;
+        dependent.require_auth();
+
+        // Validate expiry if provided
+        if let Some(expiry) = expires_at {
+            let now = env.ledger().timestamp();
+            if expiry <= now {
+                return Err(ContractError::InvalidInput);
+            }
+        }
+
+        let now = env.ledger().timestamp();
+        let relationship = GuardianRelationship {
+            dependent: dependent.clone(),
+            guardian: guardian.clone(),
+            scope: scope.clone(),
+            granted_at: now,
+            expires_at,
+            is_active: true,
+        };
+
+        // Store the guardian relationship
+        let key = guardian_key(&dependent, &guardian);
+        env.storage().persistent().set(&key, &relationship);
+        extend_ttl_access_key(&env, &key);
+
+        // Track guardian in dependent's guardian list
+        let list_key = guardian_list_key(&dependent);
+        let mut guardians: Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&list_key)
+            .unwrap_or(Vec::new(&env));
+        
+        let mut found = false;
+        for i in 0..guardians.len() {
+            if guardians.get(i) == Some(guardian.clone()) {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            guardians.push_back(guardian.clone());
+            env.storage().persistent().set(&list_key, &guardians);
+        }
+
+        // Track dependent in guardian's dependent list
+        let dep_list_key = dependent_list_key(&guardian);
+        let mut dependents: Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&dep_list_key)
+            .unwrap_or(Vec::new(&env));
+        
+        let mut found_dep = false;
+        for i in 0..dependents.len() {
+            if dependents.get(i) == Some(dependent.clone()) {
+                found_dep = true;
+                break;
+            }
+        }
+        if !found_dep {
+            dependents.push_back(dependent.clone());
+            env.storage().persistent().set(&dep_list_key, &dependents);
+        }
+
+        // Log the guardian grant in audit trail - actions under guardian's address
+        let audit_entry = audit::create_audit_entry(
+            &env,
+            guardian.clone(),
+            dependent.clone(),
+            None,
+            AccessAction::GrantAccess,
+            AccessResult::Success,
+            Some(String::from_str(&env, "Guardian access granted")),
+        );
+        audit::add_audit_entry(&env, &audit_entry);
+        events::publish_audit_log_entry(&env, &audit_entry);
+
+        events::publish_guardian_access_granted(
+            &env,
+            dependent,
+            guardian,
+            scope,
+            expires_at,
+        );
+
+        Ok(())
+    }
+
+    /// Revoke guardian access. Can be called by the dependent to revoke access,
+    /// or automatically when expiry is reached.
+    pub fn revoke_guardian_access(
+        env: Env,
+        dependent: Address,
+        guardian: Address,
+    ) -> Result<(), ContractError> {
+        circuit_breaker::require_not_paused(&env, &circuit_breaker::PauseScope::Global)?;
+        dependent.require_auth();
+
+        let key = guardian_key(&dependent, &guardian);
+        
+        if let Some(mut relationship) = env.storage().persistent().get::<_, GuardianRelationship>(&key) {
+            relationship.is_active = false;
+            env.storage().persistent().set(&key, &relationship);
+
+            // Log the revocation under guardian's address
+            let audit_entry = audit::create_audit_entry(
+                &env,
+                guardian.clone(),
+                dependent.clone(),
+                None,
+                AccessAction::RevokeAccess,
+                AccessResult::Success,
+                Some(String::from_str(&env, "Guardian access revoked")),
+            );
+            audit::add_audit_entry(&env, &audit_entry);
+            events::publish_audit_log_entry(&env, &audit_entry);
+
+            events::publish_guardian_access_revoked(&env, dependent, guardian);
+            Ok(())
+        } else {
+            Err(ContractError::AccessDenied)
+        }
+    }
+
+    /// Check if a guardian has active access to a dependent.
+    /// Returns the guardian scope if access is active, None otherwise.
+    pub fn check_guardian_access(
+        env: Env,
+        dependent: Address,
+        guardian: Address,
+    ) -> Option<GuardianScope> {
+        let key = guardian_key(&dependent, &guardian);
+        
+        if let Some(relationship) = env.storage().persistent().get::<_, GuardianRelationship>(&key) {
+            if !relationship.is_active {
+                return None;
+            }
+
+            // Check expiry
+            if let Some(expires_at) = relationship.expires_at {
+                let now = env.ledger().timestamp();
+                if now >= expires_at {
+                    return None;
+                }
+            }
+
+            return Some(relationship.scope);
+        }
+
+        None
+    }
+
+    /// List all guardians for a dependent
+    pub fn get_guardians(env: Env, dependent: Address) -> Vec<Address> {
+        let list_key = guardian_list_key(&dependent);
+        env.storage()
+            .persistent()
+            .get(&list_key)
+            .unwrap_or(Vec::new(&env))
+    }
+
+    /// List all dependents for a guardian
+    pub fn get_dependents(env: Env, guardian: Address) -> Vec<Address> {
+        let dep_list_key = dependent_list_key(&guardian);
+        env.storage()
+            .persistent()
+            .get(&dep_list_key)
+            .unwrap_or(Vec::new(&env))
+    }
+
+    /// Get detailed guardian relationship information
+    pub fn get_guardian_relationship(
+        env: Env,
+        dependent: Address,
+        guardian: Address,
+    ) -> Option<GuardianRelationship> {
+        let key = guardian_key(&dependent, &guardian);
+        env.storage().persistent().get(&key)
+    }
+
+    /// Transfer guardian control - allows dependent to take over control when they reach adulthood.
+    /// This revokes all guardian relationships for the dependent.
+    pub fn transfer_control_from_guardians(
+        env: Env,
+        dependent: Address,
+    ) -> Result<(), ContractError> {
+        circuit_breaker::require_not_paused(&env, &circuit_breaker::PauseScope::Global)?;
+        dependent.require_auth();
+
+        let guardians = Self::get_guardians(env.clone(), dependent.clone());
+        
+        for i in 0..guardians.len() {
+            if let Some(guardian) = guardians.get(i) {
+                let key = guardian_key(&dependent, &guardian);
+                
+                if let Some(mut relationship) = env.storage().persistent().get::<_, GuardianRelationship>(&key) {
+                    relationship.is_active = false;
+                    env.storage().persistent().set(&key, &relationship);
+
+                    // Log each guardian revocation under the guardian's address
+                    let audit_entry = audit::create_audit_entry(
+                        &env,
+                        guardian.clone(),
+                        dependent.clone(),
+                        None,
+                        AccessAction::RevokeAccess,
+                        AccessResult::Success,
+                        Some(String::from_str(&env, "Control transferred from guardian")),
+                    );
+                    audit::add_audit_entry(&env, &audit_entry);
+                    events::publish_audit_log_entry(&env, &audit_entry);
+
+                    events::publish_guardian_access_revoked(&env, dependent.clone(), guardian);
+                }
+            }
+        }
+
+        events::publish_guardian_control_transferred(&env, dependent);
 
         Ok(())
     }

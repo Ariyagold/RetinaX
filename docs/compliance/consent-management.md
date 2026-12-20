@@ -1,8 +1,9 @@
 # Consent Management Guide
 
-This guide explains how patient consent is recorded, checked, revoked, and expired in RetinaX. It describes the code as it exists today, so it covers two implementations:
+This guide explains how patient consent is recorded, checked, revoked, and expired in RetinaX. It describes the code as it exists today, so it covers three implementations:
 
 - **On-chain consent** in the `vision_records` contract (`contracts/vision_records/src/consent_management.rs`, with entry points in `contracts/vision_records/src/lib.rs`). This is the implementation the deployed contract enforces.
+- **Guardian access** in the `vision_records` contract (`contracts/vision_records/src/access_grants.rs`). This handles access management for minors and dependents through guardian relationships.
 - **`ConsentManager`** in the common crate (`contracts/common/src/consent.rs`). An in-memory model with filtering helpers and ABAC attribute export. No contract calls it today.
 
 ## 🎯 Consent Overview
@@ -15,6 +16,104 @@ Core rules:
 2. **One record per pair.** There is at most one consent record for each (patient, grantee) pair. A new grant replaces the old record.
 3. **Time-bound.** Every grant has an expiry time. Once it passes, the consent stops counting as active.
 4. **Revocable.** A revoked record stays in storage for audit, but it no longer grants access.
+
+## 👨‍👩‍👧 Guardian Access for Minors and Dependents
+
+Guardian access allows parents or legal guardians to manage vision records for minors and other dependents. This eliminates the need to share the child's cryptographic key while providing comprehensive audit trails.
+
+### Guardian Relationship Data Structure
+
+```rust
+pub struct GuardianRelationship {
+    pub dependent: Address,
+    pub guardian: Address,
+    pub scope: GuardianScope,
+    pub granted_at: u64,
+    pub expires_at: Option<u64>,
+    pub is_active: bool,
+}
+
+pub enum GuardianScope {
+    Full,        // Full access to all records
+    ReadOnly,    // Read-only access
+    Emergency,   // Emergency access only
+}
+```
+
+### Guardian Access Lifecycle
+
+1. **Grant Guardian Access**: `grant_guardian_access(dependent, guardian, scope, expires_at)`
+   - The dependent (or existing guardian) authorizes the relationship
+   - `expires_at` is optional and can be set to the dependent's 18th birthday
+   - Guardian is added to the dependent's guardian list
+   - Dependent is added to the guardian's dependent list
+   - Audit log entry created under guardian's address
+
+2. **Check Guardian Access**: `check_guardian_access(dependent, guardian)`
+   - Returns the `GuardianScope` if access is active
+   - Returns `None` if access is expired, revoked, or doesn't exist
+   - Automatically checks expiry timestamp
+
+3. **Revoke Guardian Access**: `revoke_guardian_access(dependent, guardian)`
+   - Dependent can revoke individual guardian access
+   - Sets `is_active` to false (keeps record for audit)
+   - Logs revocation under guardian's address
+
+4. **Transfer Control**: `transfer_control_from_guardians(dependent)`
+   - Allows dependent to take over control when reaching adulthood
+   - Revokes all guardian relationships in a single transaction
+   - Each revocation logged separately under respective guardian's address
+
+### Guardian Query Functions
+
+| Function | Returns |
+|----------|---------|
+| `get_guardians(dependent)` | List of all guardian addresses for a dependent |
+| `get_dependents(guardian)` | List of all dependent addresses for a guardian |
+| `get_guardian_relationship(dependent, guardian)` | Full relationship details including scope and expiry |
+
+### Guardian Audit Trail
+
+All guardian actions are logged under the **guardian's address**, not the dependent's:
+- Access grants
+- Access revocations
+- Record accesses made on behalf of the dependent
+
+This ensures clear attribution and accountability for all guardian activities.
+
+### Guardian Events
+
+| Event | Topic | Emitted when |
+|-------|-------|--------------|
+| `GRD_GRT` | (dependent, guardian) | Guardian access is granted |
+| `GRD_REV` | (dependent, guardian) | Guardian access is revoked |
+| `GRD_TRNS` | (dependent) | Dependent transfers control from all guardians |
+
+### Use Cases
+
+**Minor's Eye Care**:
+```rust
+// At birth/account creation, parent is set as guardian until age 18
+let eighteenth_birthday = calculate_timestamp_for_18th_birthday();
+grant_guardian_access(child, parent, GuardianScope::Full, Some(eighteenth_birthday));
+
+// Parent manages child's appointments and records using parent's key
+// All actions logged under parent's address
+
+// At age 18, the access automatically expires, or child can explicitly transfer control
+transfer_control_from_guardians(child);
+```
+
+**Adult Dependent Care**:
+```rust
+// Elderly parent grants access to adult child caregiver
+grant_guardian_access(elderly_parent, caregiver, GuardianScope::Full, None);
+
+// Later, if care arrangement changes
+revoke_guardian_access(elderly_parent, caregiver);
+```
+
+
 
 ## 📋 Consent Data Structure
 

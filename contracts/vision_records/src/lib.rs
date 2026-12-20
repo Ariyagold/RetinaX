@@ -29,7 +29,7 @@ mod types;
 pub use types::*;
 
 // Contract endpoints, grouped by area. Each file adds a #[contractimpl] block.
-mod access_grants;
+pub mod access_grants;
 mod admin;
 mod archive;
 mod multisig;
@@ -43,6 +43,8 @@ mod transactions;
 mod user;
 
 pub use consent_management::{ConsentGrant, ConsentType};
+pub use access_grants::{GuardianRelationship, GuardianScope};
+
 
 use access_control::AccessControlContractClient;
 use key_manager::{DerivedKey, KeyManagerContractClient};
