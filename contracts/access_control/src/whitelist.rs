@@ -85,14 +85,22 @@ pub fn add_to_whitelist(
     require_admin(env, caller)?;
     let already = is_whitelisted(env, user);
     if !already {
-        env.storage().persistent().set(&(WL, user.clone()), &true);
+        {
+            let ttl_key = &(WL, user.clone());
+            env.storage().persistent().set(ttl_key, &true);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         let mut list: Vec<Address> = env
             .storage()
             .persistent()
             .get(&WL_LIST)
             .unwrap_or(Vec::new(env));
         list.push_back(user.clone());
-        env.storage().persistent().set(&WL_LIST, &list);
+        {
+            let ttl_key = &WL_LIST;
+            env.storage().persistent().set(ttl_key, &list);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
     }
     env.events().publish(
         (symbol_short!("WL_ADD"), caller.clone()),
@@ -131,7 +139,11 @@ pub fn batch_add_to_whitelist(
         let user = users.get(i).unwrap();
         let already = is_whitelisted(env, &user);
         if !already {
-            env.storage().persistent().set(&(WL, user.clone()), &true);
+            {
+                let ttl_key = &(WL, user.clone());
+                env.storage().persistent().set(ttl_key, &true);
+                common::ttl::extend_persistent(&env, ttl_key);
+            }
             list.push_back(user.clone());
         }
         env.events().publish(
@@ -143,7 +155,11 @@ pub fn batch_add_to_whitelist(
             },
         );
     }
-    env.storage().persistent().set(&WL_LIST, &list);
+    {
+        let ttl_key = &WL_LIST;
+        env.storage().persistent().set(ttl_key, &list);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     Ok(())
 }
 
@@ -173,7 +189,11 @@ pub fn remove_from_whitelist(
                     new_list.push_back(u);
                 }
             }
-            env.storage().persistent().set(&WL_LIST, &new_list);
+            {
+                let ttl_key = &WL_LIST;
+                env.storage().persistent().set(ttl_key, &new_list);
+                common::ttl::extend_persistent(&env, ttl_key);
+            }
         }
     }
     env.events().publish(
@@ -231,7 +251,11 @@ pub fn batch_remove_from_whitelist(
                 new_list.push_back(u);
             }
         }
-        env.storage().persistent().set(&WL_LIST, &new_list);
+        {
+            let ttl_key = &WL_LIST;
+            env.storage().persistent().set(ttl_key, &new_list);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
     }
     Ok(())
 }

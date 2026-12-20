@@ -49,8 +49,16 @@ pub fn register_schema(
     }
 
     let key = schema_key(topic, version);
-    env.storage().persistent().set(&key, schema_hash);
-    env.storage().persistent().set(&latest_key, &version);
+    {
+        let ttl_key = &key;
+        env.storage().persistent().set(ttl_key, schema_hash);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
+    {
+        let ttl_key = &latest_key;
+        env.storage().persistent().set(ttl_key, &version);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events().publish(
         (symbol_short!("SCH_REG"), topic.clone(), version),
@@ -94,7 +102,11 @@ pub fn require_schema_exists(env: &Env, topic: &String, version: u32) -> Result<
 /// Register an address as an authorized event publisher.
 pub fn register_source(env: &Env, source: &Address) {
     let key = source_key(source);
-    env.storage().persistent().set(&key, &true);
+    {
+        let ttl_key = &key;
+        env.storage().persistent().set(ttl_key, &true);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events()
         .publish((symbol_short!("SRC_REG"), source.clone()), true);

@@ -159,9 +159,11 @@ pub fn create_checkpoint(env: &Env) -> Result<u64, EventError> {
         ledger_ts: env.ledger().timestamp(),
     };
 
-    env.storage()
-        .persistent()
-        .set(&checkpoint_key(chkpt_id), &checkpoint);
+    {
+        let ttl_key = &checkpoint_key(chkpt_id);
+        env.storage().persistent().set(ttl_key, &checkpoint);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events()
         .publish((symbol_short!("CHKPT"), chkpt_id), checkpoint.clone());
@@ -235,12 +237,18 @@ pub fn compact_topic(env: &Env, topic: &String) -> Result<u32, EventError> {
             new_index.push_back(eid);
         }
     }
-    env.storage().persistent().set(&idx_key, &new_index);
+    {
+        let ttl_key = &idx_key;
+        env.storage().persistent().set(ttl_key, &new_index);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     // Record compaction metadata
-    env.storage()
-        .persistent()
-        .set(&compacted_key(topic), &removed);
+    {
+        let ttl_key = &compacted_key(topic);
+        env.storage().persistent().set(ttl_key, &removed);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events()
         .publish((symbol_short!("COMPACT"), topic.clone()), removed);
@@ -299,7 +307,11 @@ pub fn push_dead_letter(
     };
 
     dlq.push_back(entry.clone());
-    env.storage().persistent().set(&DLQ_KEY, &dlq);
+    {
+        let ttl_key = &DLQ_KEY;
+        env.storage().persistent().set(ttl_key, &dlq);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events()
         .publish((symbol_short!("DLQ_PUSH"), subscriber.clone()), event_id);
@@ -350,7 +362,11 @@ pub fn retry_dead_letter(env: &Env, dead_letter_index: u32) -> Result<(), EventE
             }
         }
     }
-    env.storage().persistent().set(&DLQ_KEY, &new_dlq);
+    {
+        let ttl_key = &DLQ_KEY;
+        env.storage().persistent().set(ttl_key, &new_dlq);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events().publish(
         (symbol_short!("DLQ_RTY"), entry.subscriber.clone()),

@@ -2,6 +2,7 @@
 
 ### Features
 
+* **storage:** add `common::ttl` (30-day threshold, 120-day extension) and extend the TTL of persistent writes in `access_control`, `ai_integration`, `events`, `fhir`, `key_manager` and `staking`, so idle data is no longer archived after a few weeks; see ADR-0015 ([#596](https://github.com/RetinaX-Org/RetinaX/issues/596)).
 * **ai_integration:** require clinician sign-off via access_control before analysis results are final (#619).
 * **analytics:** enforce admin-configured minimum cohort size on metric and trend views (#620).
 * **ai_integration:** add time-decayed provider reputation (#464).

@@ -781,7 +781,11 @@ impl KeyManagerContract {
             initiated_at: now,
             execute_after: now.saturating_add(RECOVERY_COOLDOWN),
         };
-        env.storage().persistent().set(&key, &request);
+        {
+            let ttl_key = &key;
+            env.storage().persistent().set(ttl_key, &request);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         let details = Self::hash_recovery_details(&env, &request, threshold);
         Self::audit(
@@ -835,7 +839,11 @@ impl KeyManagerContract {
             return Err(ContractError::AlreadyApproved);
         }
         request.approvals.push_back(guardian.clone());
-        env.storage().persistent().set(&key, &request);
+        {
+            let ttl_key = &key;
+            env.storage().persistent().set(ttl_key, &request);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         let details = Self::hash_recovery_details(&env, &request, threshold);
         Self::audit(
@@ -1145,9 +1153,11 @@ impl KeyManagerContract {
     }
 
     fn store_key_record(env: &Env, record: &KeyRecord) {
-        env.storage()
-            .persistent()
-            .set(&(KEY, record.id.clone()), record);
+        {
+            let ttl_key = &(KEY, record.id.clone());
+            env.storage().persistent().set(ttl_key, record);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
     }
 
     fn store_key_version(
@@ -1162,9 +1172,11 @@ impl KeyManagerContract {
             key_bytes,
             created_at,
         };
-        env.storage()
-            .persistent()
-            .set(&(KEY_VER, key_id.clone(), version), &version_record);
+        {
+            let ttl_key = &(KEY_VER, key_id.clone(), version);
+            env.storage().persistent().set(ttl_key, &version_record);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
     }
 
     fn load_key_record(env: &Env, key_id: &BytesN<32>) -> Result<KeyRecord, ContractError> {
@@ -1228,7 +1240,11 @@ impl KeyManagerContract {
             entry_hash: entry_hash.clone(),
         };
 
-        env.storage().persistent().set(&(AUDIT, seq), &entry);
+        {
+            let ttl_key = &(AUDIT, seq);
+            env.storage().persistent().set(ttl_key, &entry);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         env.storage().instance().set(&AUDIT_SEQ, &seq);
         env.storage().instance().set(&AUDIT_TAIL, &entry_hash);
 

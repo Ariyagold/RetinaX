@@ -83,6 +83,7 @@ pub mod session;
 #[cfg(feature = "state-machine")]
 pub mod state_machine;
 pub mod transaction;
+pub mod ttl;
 pub mod vault_types;
 pub mod vector_clock;
 #[cfg(test)]
