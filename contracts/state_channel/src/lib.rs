@@ -1,8 +1,8 @@
 #![no_std]
 
 use common::CommonError;
-use soroban_sdk::{contract, contractimpl, symbol_short, Address, Env, Symbol};
 use retinax_common as common;
+use soroban_sdk::{contract, contractimpl, symbol_short, Address, Env, Symbol};
 
 pub mod channel;
 pub mod dispute;
@@ -129,8 +129,45 @@ impl StateChannelContract {
         )
     }
 
-    pub fn settle(env: Env, channel_id: u64) -> Result<(), CommonError> {
-        settlement::settle(&env, channel_id)
+    /// Commit the channel to a Merkle root of the record inputs it carries.
+    /// Both patient and provider must authorize; the channel must be open.
+    pub fn commit_records(
+        env: Env,
+        channel_id: u64,
+        root: soroban_sdk::BytesN<32>,
+        count: u32,
+    ) -> Result<(), CommonError> {
+        settlement::commit_records(&env, channel_id, root, count)
+    }
+
+    pub fn get_records_commitment(
+        env: Env,
+        channel_id: u64,
+    ) -> Option<settlement::RecordCommitment> {
+        settlement::get_commitment(&env, channel_id)
+    }
+
+    /// Compute the record root the contract expects for `records`.
+    pub fn compute_records_root(
+        env: Env,
+        records: soroban_sdk::Vec<settlement::BatchRecordInput>,
+    ) -> Option<soroban_sdk::BytesN<32>> {
+        settlement::records_root(&env, &records)
+    }
+
+    /// Settle the channel and write `records` into `vision_records`.
+    /// Returns the new vision_records ids (empty if nothing was committed).
+    pub fn settle(
+        env: Env,
+        channel_id: u64,
+        records: soroban_sdk::Vec<settlement::BatchRecordInput>,
+    ) -> Result<soroban_sdk::Vec<u64>, CommonError> {
+        settlement::settle(&env, channel_id, records)
+    }
+
+    /// vision_records ids written when the channel settled.
+    pub fn get_settled_records(env: Env, channel_id: u64) -> soroban_sdk::Vec<u64> {
+        settlement::get_settled_records(&env, channel_id)
     }
 
     pub fn rebalance(

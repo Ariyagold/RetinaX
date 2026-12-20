@@ -12,6 +12,10 @@ autotests = false
 crate-type = ["cdylib", "rlib"]
 doctest = false
 
+[[test]]
+name = "settlement_integration"
+path = "tests/settlement_integration.rs"
+
 [dependencies]
 soroban-sdk = { workspace = true }
 retinax-common = { path = "../common", package = "common" }
@@ -19,6 +23,7 @@ retinax-common = { path = "../common", package = "common" }
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
 retinax-common = { path = "../common", package = "common" }
+vision_records = { path = "../vision_records" }
 
 [features]
 testutils = ["soroban-sdk/testutils"]
