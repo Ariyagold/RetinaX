@@ -11,6 +11,8 @@ pub const EMRG_CTR: Symbol = symbol_short!("EMRG_CTR");
 const EMRG_ACCESS: Symbol = symbol_short!("EMRG_ACC");
 const EMRG_AUDIT: Symbol = symbol_short!("EMRG_AUD");
 const EMRG_PATIENT: Symbol = symbol_short!("EMRG_PAT");
+/// Longest single-provider grant, in seconds. `0` (the default) disables the rule.
+const EMRG_THR: Symbol = symbol_short!("EMRG_THR");
 
 const TTL_THRESHOLD: u32 = 5184000;
 const TTL_EXTEND_TO: u32 = 10368000;
@@ -48,6 +50,9 @@ pub enum EmergencyStatus {
     Active,
     Expired,
     Revoked,
+    /// A grant longer than the approval threshold, waiting for a second provider.
+    /// It gives no access until `approve_emergency_access`.
+    PendingApproval,
 }
 
 /// An emergency access grant — always time-limited
@@ -205,6 +210,93 @@ pub fn get_emergency_access_report(env: &Env, patient: &Address) -> Vec<Emergenc
     report
 }
 
+// ── Second-provider approval for long grants (#615) ───────────
+
+/// The longest grant, in seconds, a single provider can make alone. `0` means
+/// the rule is off and every grant is immediately active.
+pub fn get_approval_threshold(env: &Env) -> u64 {
+    env.storage().instance().get(&EMRG_THR).unwrap_or(0)
+}
+
+/// Sets the single-provider threshold. Grants whose duration is above it stay
+/// `PendingApproval` until a second provider approves. SystemAdmin only.
+pub fn set_approval_threshold(
+    env: &Env,
+    caller: &Address,
+    threshold_seconds: u64,
+) -> Result<(), ContractError> {
+    caller.require_auth();
+    if !rbac::has_permission(env, caller, &Permission::SystemAdmin) {
+        return Err(ContractError::Unauthorized);
+    }
+    env.storage().instance().set(&EMRG_THR, &threshold_seconds);
+    Ok(())
+}
+
+/// A second provider approves a pending long grant. The approver must be a
+/// verified provider (or SystemAdmin) other than the requester. The grant
+/// becomes `Active` and its window starts at the approval time.
+pub fn approve_emergency_access(
+    env: &Env,
+    approver: &Address,
+    access_id: u64,
+) -> Result<(), ContractError> {
+    circuit_breaker::require_not_paused(env, &PauseScope::Global)?;
+    approver.require_auth();
+
+    if !provider::is_provider_verified(env, approver)
+        && !rbac::has_permission(env, approver, &Permission::SystemAdmin)
+    {
+        return Err(ContractError::Unauthorized);
+    }
+
+    let key = (EMRG_ACCESS, access_id);
+    let mut access = env
+        .storage()
+        .persistent()
+        .get::<_, EmergencyAccess>(&key)
+        .ok_or(ContractError::EmergencyAccessNotFound)?;
+
+    if access.status != EmergencyStatus::PendingApproval {
+        return Err(ContractError::InvalidInput);
+    }
+    if *approver == access.requester {
+        return Err(ContractError::Unauthorized);
+    }
+
+    let now = env.ledger().timestamp();
+    let duration = access.expires_at.saturating_sub(access.granted_at);
+    access.status = EmergencyStatus::Active;
+    access.granted_at = now;
+    access.expires_at = now.saturating_add(duration);
+    env.storage().persistent().set(&key, &access);
+    extend_ttl_emergency_key(env, &key);
+
+    add_audit_entry(
+        env,
+        &EmergencyAuditEntry {
+            access_id,
+            actor: approver.clone(),
+            action: String::from_str(env, "APPROVED"),
+            timestamp: now,
+        },
+    );
+
+    events::publish_emergency_access_granted(
+        env,
+        access_id,
+        access.patient.clone(),
+        access.requester.clone(),
+        access.condition.clone(),
+        access.expires_at,
+    );
+    for contact in access.notified_contacts.iter() {
+        events::publish_emergency_contact_notified(env, access_id, access.patient.clone(), contact);
+    }
+
+    Ok(())
+}
+
 // ── Business Logic & Event Emission Functions ─────────────────
 
 /// Grants an emergency access request, validates requirements, logs audit entry, and emits events.
@@ -235,6 +327,10 @@ pub fn grant_emergency_access(
     let expires_at = now.saturating_add(duration_seconds);
     let access_id = increment_emergency_counter(env);
 
+    // Long grants need a second provider; short ones never block care.
+    let threshold = get_approval_threshold(env);
+    let pending = threshold > 0 && duration_seconds > threshold;
+
     let access = EmergencyAccess {
         id: access_id,
         patient: patient.clone(),
@@ -243,7 +339,11 @@ pub fn grant_emergency_access(
         attestation: attestation.clone(),
         granted_at: now,
         expires_at,
-        status: EmergencyStatus::Active,
+        status: if pending {
+            EmergencyStatus::PendingApproval
+        } else {
+            EmergencyStatus::Active
+        },
         notified_contacts: notified_contacts.clone(),
     };
 
@@ -253,10 +353,16 @@ pub fn grant_emergency_access(
     let audit_entry = EmergencyAuditEntry {
         access_id,
         actor: requester.clone(),
-        action: String::from_str(env, "GRANTED"),
+        action: String::from_str(env, if pending { "PENDING" } else { "GRANTED" }),
         timestamp: now,
     };
     add_audit_entry(env, &audit_entry);
+
+    // A pending grant gives no access yet: the grant event and contact
+    // notifications are published when a second provider approves it.
+    if pending {
+        return Ok(access_id);
+    }
 
     // Emit Soroban event for granted emergency access
     events::publish_emergency_access_granted(

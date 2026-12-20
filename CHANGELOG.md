@@ -2,6 +2,7 @@
 
 ### Features
 
+* **vision_records:** optional second-provider approval for long emergency grants: `set_emergency_approval_threshold`, `approve_emergency_access`, and `EmergencyStatus::PendingApproval`; grants at or below the threshold stay immediate, and the rule is off by default ([#615](https://github.com/RetinaX-Org/RetinaX/issues/615)).
 * **fhir, offchain-server:** serve a static FHIR R4 CapabilityStatement at `GET /metadata` listing Patient, Observation, DiagnosticReport and MedicationRequest ([#611](https://github.com/RetinaX-Org/RetinaX/issues/611)).
 * **emr_bridge, metering, ai_integration, audit:** add paginated views `list_providers_page`, `get_patient_exchanges_page`, `list_tenants_page`, `get_flagged_requests_page` and `get_entries_page` (`start`, `limit`, at most 100 per page); the unbounded views stay for one release and are tested with 1,000 items ([#608](https://github.com/RetinaX-Org/RetinaX/issues/608)).
 * **identity:** `execute_recovery` moves DID control to the recovered account, removes verification keys registered by the lost account and emits `ID_DCTRL`; the old account can no longer update the DID ([#599](https://github.com/RetinaX-Org/RetinaX/issues/599)).
