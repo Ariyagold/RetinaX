@@ -8,7 +8,10 @@
 //! Eye-examination-specific helpers additionally verify the coding is one of
 //! the optometry codes RetinaX uses to map `EyeExamination` records.
 
-use super::types::{FhirError, MedicationRequest, MedicationRequestIntent, Observation};
+use super::types::{
+    AllergyClinicalStatus, AllergyIntolerance, AllergyIntoleranceCategory,
+    AllergyVerificationStatus, FhirError, MedicationRequest, MedicationRequestIntent, Observation,
+};
 
 pub(crate) fn valid_resource_id(value: &soroban_sdk::String) -> bool {
     let bytes = value.to_bytes();
@@ -249,5 +252,90 @@ pub fn validate_medication_request_r4(request: &MedicationRequest) -> Result<(),
     if !is_lens_device_code(&request.medication_code) {
         return Err(FhirError::InvalidPayload); // unknown lens device
     }
+    Ok(())
+}
+
+// ── AllergyIntolerance validation (issue #609) ──────────────────────────────
+
+/// RxNorm canonical system URI, used for drug substances.
+pub const RXNORM_SYSTEM: &str = "http://www.nlm.nih.gov/research/umls/rxnorm";
+
+/// Maximum number of `reaction` entries accepted on one AllergyIntolerance.
+pub const MAX_ALLERGY_REACTIONS: u32 = 10;
+
+/// A terminology code: 1–64 ASCII letters, digits, `-` or `.`. Rejects spaces
+/// and other characters so free text cannot be smuggled in as a code.
+pub fn is_valid_code(value: &soroban_sdk::String) -> bool {
+    valid_resource_id(value)
+}
+
+/// Returns `true` when `system` is an accepted substance coding system for
+/// `AllergyIntolerance.code`: SNOMED CT or RxNorm (canonical URIs only).
+pub fn is_allergy_substance_system(system: &soroban_sdk::String) -> bool {
+    soroban_str_eq(system, SNOMED_SYSTEM) || soroban_str_eq(system, RXNORM_SYSTEM)
+}
+
+/// Validate an [`AllergyIntolerance`] against FHIR R4 and the RetinaX
+/// no-free-text rule:
+///
+/// * `id` — a valid resource id.
+/// * `patient` — required (R4 1..1), a valid opaque resource id.
+/// * `ait-1` — `clinicalStatus` must be present unless `verificationStatus` is
+///   `entered-in-error`.
+/// * `ait-2` — `clinicalStatus` must be absent when `verificationStatus` is
+///   `entered-in-error`.
+/// * `code` — required by RetinaX (a record without a substance is useless
+///   for drug checks); SNOMED CT or RxNorm system, code-shaped value.
+/// * `category` — no duplicates.
+/// * `reaction` — at most [`MAX_ALLERGY_REACTIONS`]; each manifestation is a
+///   SNOMED CT code.
+pub fn validate_allergy_intolerance_r4(allergy: &AllergyIntolerance) -> Result<(), FhirError> {
+    if !valid_resource_id(&allergy.id) {
+        return Err(FhirError::InvalidRecordData);
+    }
+    if !valid_resource_id(&allergy.patient_id) {
+        return Err(FhirError::InvalidRecordData); // patient required, opaque id
+    }
+
+    if allergy.verification_status == AllergyVerificationStatus::EnteredInError {
+        if allergy.clinical_status != AllergyClinicalStatus::Unspecified {
+            return Err(FhirError::InvalidRecordData); // ait-2
+        }
+    } else if allergy.clinical_status == AllergyClinicalStatus::Unspecified {
+        return Err(FhirError::InvalidRecordData); // ait-1
+    }
+
+    if allergy.code_system.is_empty() || allergy.code_value.is_empty() {
+        return Err(FhirError::InvalidRecordData); // code required
+    }
+    if !is_allergy_substance_system(&allergy.code_system) {
+        return Err(FhirError::InvalidPayload);
+    }
+    if !is_valid_code(&allergy.code_value) {
+        return Err(FhirError::InvalidPayload); // free text or malformed code
+    }
+
+    let categories = &allergy.categories;
+    for i in 0..categories.len() {
+        let current: AllergyIntoleranceCategory = categories.get_unchecked(i);
+        for j in (i + 1)..categories.len() {
+            if categories.get_unchecked(j) == current {
+                return Err(FhirError::InvalidPayload); // duplicate category
+            }
+        }
+    }
+
+    if allergy.reactions.len() > MAX_ALLERGY_REACTIONS {
+        return Err(FhirError::InvalidPayload);
+    }
+    for reaction in allergy.reactions.iter() {
+        if !soroban_str_eq(&reaction.manifestation_system, SNOMED_SYSTEM) {
+            return Err(FhirError::InvalidPayload);
+        }
+        if !is_valid_code(&reaction.manifestation_code) {
+            return Err(FhirError::InvalidPayload);
+        }
+    }
+
     Ok(())
 }
