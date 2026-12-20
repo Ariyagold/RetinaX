@@ -389,3 +389,31 @@ async fn health_is_public_and_reports_database_state() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["status"], "unavailable");
 }
+
+#[tokio::test]
+async fn metadata_serves_the_capability_statement_without_auth() {
+    let response = app()
+        .oneshot(Request::get("/metadata").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/fhir+json"
+    );
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["resourceType"], "CapabilityStatement");
+    assert_eq!(body["fhirVersion"], "4.0.1");
+    assert_eq!(body["kind"], "capability");
+    let types: Vec<&str> = body["rest"][0]["resource"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        types,
+        ["Patient", "Observation", "DiagnosticReport", "MedicationRequest"]
+    );
+}
