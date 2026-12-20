@@ -5,6 +5,7 @@
 //! | Route | Auth | Purpose |
 //! |-------|------|---------|
 //! | `GET /health` | none | Liveness and database check |
+//! | `GET /metadata` | none | FHIR R4 CapabilityStatement |
 //! | `GET /docs` | none | Interactive OpenAPI Swagger UI documentation |
 //! | `GET /openapi.json` | none | OpenAPI 3.0.3 specification JSON |
 //! | `GET /api/audit-logs/{patient_id}` | bearer token or Stellar signature | A patient's audit events, newest first |
@@ -66,6 +67,7 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .route("/health", get(health))
+        .route("/metadata", get(metadata))
         .route("/docs", get(docs_html))
         .route("/openapi.json", get(openapi_json))
         .nest("/api", public_api.merge(protected_api))
@@ -221,6 +223,46 @@ async fn docs_html() -> Html<&'static str> {
 </body>
 </html>"#,
     )
+}
+
+/// `GET /metadata`: the static FHIR R4 CapabilityStatement.
+async fn metadata() -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/fhir+json")],
+        Json(capability_statement()),
+    )
+        .into_response()
+}
+
+/// The FHIR R4 CapabilityStatement describing what RetinaX supports.
+///
+/// Only resources the on-chain `fhir` contract actually creates, maps or
+/// validates are listed: Patient (minimal, pseudonymous), Observation,
+/// DiagnosticReport and MedicationRequest. See `docs/fhir.md`.
+pub fn capability_statement() -> serde_json::Value {
+    json!({
+        "resourceType": "CapabilityStatement",
+        "status": "active",
+        "date": "2026-12-20",
+        "publisher": "RetinaX",
+        "kind": "capability",
+        "software": { "name": "RetinaX off-chain server", "version": env!("CARGO_PKG_VERSION") },
+        "implementation": {
+            "description": "RetinaX off-chain node. FHIR resources are created and validated by the on-chain fhir contract; this server publishes the capability statement only."
+        },
+        "fhirVersion": "4.0.1",
+        "format": ["json"],
+        "rest": [{
+            "mode": "server",
+            "documentation": "Only GET /metadata is served over FHIR REST. Resources are exchanged through the RetinaX fhir contract.",
+            "resource": [
+                { "type": "Patient", "documentation": "Minimal pseudonymous projection: id and active flag only." },
+                { "type": "Observation", "documentation": "Includes the eye exam observation profile." },
+                { "type": "DiagnosticReport", "documentation": "Status, coding, opaque Patient reference and up to 100 Observation references." },
+                { "type": "MedicationRequest", "documentation": "Validated by the fhir contract." }
+            ]
+        }]
+    })
 }
 
 async fn openapi_json() -> Json<serde_json::Value> {

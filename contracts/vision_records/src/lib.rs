@@ -1454,6 +1454,9 @@ mod test_diagnostic_image_metadata;
 mod test_emergency_report;
 
 #[cfg(test)]
+mod test_emergency_approval;
+
+#[cfg(test)]
 mod test_empty_record;
 
 #[cfg(test)]
@@ -2035,6 +2038,32 @@ mod test_examination_endpoints;
             duration_seconds,
             notified_contacts,
         )
+    }
+
+    /// A second verified provider (not the requester) approves a pending long
+    /// emergency grant, making it active.
+    pub fn approve_emergency_access(
+        env: Env,
+        approver: Address,
+        access_id: u64,
+    ) -> Result<(), ContractError> {
+        emergency::approve_emergency_access(&env, &approver, access_id)
+    }
+
+    /// Set the longest emergency grant (seconds) one provider can make alone.
+    /// Longer grants stay pending until a second provider approves. `0` turns
+    /// the rule off. SystemAdmin only.
+    pub fn set_emergency_approval_threshold(
+        env: Env,
+        caller: Address,
+        threshold_seconds: u64,
+    ) -> Result<(), ContractError> {
+        emergency::set_approval_threshold(&env, &caller, threshold_seconds)
+    }
+
+    /// The single-provider emergency grant threshold in seconds (`0` = off).
+    pub fn get_emergency_approval_threshold(env: Env) -> u64 {
+        emergency::get_approval_threshold(&env)
     }
 
     /// Revoke an emergency access grant. Allowed for the patient, the

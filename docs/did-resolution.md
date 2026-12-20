@@ -142,7 +142,16 @@ Empty relationship arrays (here `capabilityInvocation`, `capabilityDelegation`) 
 | Keys per DID | 10 | `LimitExceeded` |
 | Services per DID | 10 | `LimitExceeded` |
 
+## Social recovery
+
+When `execute_recovery` succeeds, control of the old owner's DID moves to the recovered account:
+
+- the DID document's `controller` (and `controller_account` in the resolution metadata) becomes the new account, and its credential ids are refreshed from the new account;
+- the recovered account can update the DID and its services; the old account can no longer change it;
+- every verification key registered on the DID is removed, because it was registered by the lost account. The new controller registers fresh keys with `add_did_key`; services are kept;
+- a `("STREAM", "ID_DCTRL")` event carrying the DID, old and new controller and the number of keys removed is emitted.
+
 ## Known limitations
 
-- After social recovery (`execute_recovery`), a DID's controller is still the old, now deactivated account, so the DID can no longer be modified. Moving DID control to the recovered address is a separate change.
+- If the recovered account already controls a DID of its own, `execute_recovery` leaves the old DID with the deactivated account, because an account can control only one DID.
 - Resolution covers DID documents only. DID URL dereferencing (for example fetching `#key-1` directly) is up to the client, which can do it by filtering `verification_method` or `service`.
