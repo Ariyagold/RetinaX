@@ -551,6 +551,16 @@ pub fn publish_provider_verified(
     env.events().publish(topics, data);
 }
 
+/// Publishes an event when a provider's profile is updated.
+pub fn publish_provider_updated(env: &Env, provider: Address) {
+    let topics = (symbol_short!("PROV_UPD"), provider.clone());
+    let data = ProviderUpdatedEvent {
+        provider,
+        timestamp: env.ledger().timestamp(),
+    };
+    env.events().publish(topics, data);
+}
+
 pub fn publish_batch_access_granted(env: &Env, patient: Address, count: u32) {
     let topics = (symbol_short!("BATCH_A"), patient.clone());
     let data = BatchAccessGrantedEvent {
