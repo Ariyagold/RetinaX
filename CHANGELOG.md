@@ -2,6 +2,11 @@
 
 ### Features
 
+* **access_control:** add admin-managed role hierarchy with inherited base permissions, cycle/depth rejection, and explicit-revoke precedence.
+* **monitoring:** make `health_check.sh` require `CONTRACT_ID` and fail when RPC/contract `is_initialized` check fails.
+* **docs:** add vision-health passport minimal bundle spec and runnable issue/check/expiry demo.
+* **docs:** add privacy-preserving glasses donation matching design and synthetic-data prototype.
+
 * **ai_integration:** require clinician sign-off via access_control before analysis results are final (#619).
 * **analytics:** enforce admin-configured minimum cohort size on metric and trend views (#620).
 * **ai_integration:** add time-decayed provider reputation (#464).

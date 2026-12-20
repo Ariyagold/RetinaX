@@ -254,6 +254,30 @@ impl AccessControlContract {
         permissions::get_role(&env, &user)
     }
 
+    /// Sets a parent role for inheritance (admin only).
+    pub fn set_role_parent(
+        env: Env,
+        caller: Address,
+        role: Role,
+        parent: Role,
+    ) -> Result<(), AccessControlError> {
+        permissions::set_role_parent(&env, &caller, role, parent)
+    }
+
+    /// Clears a configured role parent (admin only).
+    pub fn clear_role_parent(
+        env: Env,
+        caller: Address,
+        role: Role,
+    ) -> Result<(), AccessControlError> {
+        permissions::clear_role_parent(&env, &caller, role)
+    }
+
+    /// Returns the configured parent role for a role.
+    pub fn get_role_parent(env: Env, role: Role) -> Option<Role> {
+        permissions::get_role_parent(&env, &role)
+    }
+
     /// Checks if a user holds a permission through roles, custom grants, groups, or admin authority.
     ///
     /// # Arguments
