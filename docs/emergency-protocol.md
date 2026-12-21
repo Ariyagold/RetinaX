@@ -53,6 +53,16 @@ grant_emergency_access(
 )
 ```
 
+#### Second-provider approval for long grants
+
+Some clinics want a second signature for long grants. A SystemAdmin can set a single-provider threshold, in seconds, with `set_emergency_approval_threshold(caller, seconds)` (`get_emergency_approval_threshold` reads it; `0`, the default, turns the rule off).
+
+- A grant whose duration is **at or below** the threshold is active immediately, so care is never blocked.
+- A grant **above** the threshold is stored as `EmergencyStatus::PendingApproval` and gives no access (`check_emergency_access` and `access_record_via_emergency` do not see it). The audit trail records `PENDING`. No grant event or contact notification is published yet.
+- A second verified provider (or SystemAdmin) who is not the requester calls `approve_emergency_access(approver, access_id)`. The requester approving their own grant fails with `Unauthorized`; approving a grant that is not pending fails with `InvalidInput`.
+- On approval the grant becomes `Active`, its window of the requested duration starts at the approval time, the audit trail records `APPROVED`, and the grant event and contact notifications are published.
+- A pending grant can be revoked like any other (`revoke_emergency_access`).
+
 ### 2. Using Emergency Access
 
 Once granted, the requester can access patient records using:
@@ -100,6 +110,8 @@ expire_emergency_accesses(env) -> u32  // Returns count of expired accesses
 Every emergency access action is logged in an immutable audit trail:
 
 - **GRANTED**: When emergency access is first granted
+- **PENDING**: When a grant above the approval threshold is requested and waits for a second provider
+- **APPROVED**: When a second provider approves a pending grant
 - **REVOKED**: When emergency access is revoked
 - **ACCESSED**: When records are accessed via emergency access
 - **EXPIRED**: When `expire_emergency_accesses` marks an elapsed grant as expired

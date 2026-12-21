@@ -19,6 +19,13 @@
 # Without --admin a single contract is deployed but NOT initialized. The
 # caller must initialize and hand off admin separately. `stack` always
 # initializes, using the deployer key as the on-chain admin.
+#
+# Environment:
+#   RETINAX_CLI      CLI to use: `stellar` or `soroban` (default: whichever is
+#                    installed, preferring `stellar`).
+#   RETINAX_SOURCE   Identity that signs deployments (default: `default`).
+#
+# For a local network with demo data in one command, see scripts/sandbox.sh.
 
 set -euo pipefail
 
@@ -57,6 +64,18 @@ done
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+if [ -n "${RETINAX_CLI:-}" ]; then
+    CLI="$RETINAX_CLI"
+elif command -v stellar >/dev/null 2>&1; then
+    CLI="stellar"
+elif command -v soroban >/dev/null 2>&1; then
+    CLI="soroban"
+else
+    echo "ERROR: neither the stellar nor the soroban CLI is installed. See docs/onboarding/dev-environment.md." >&2
+    exit 1
+fi
+SOURCE="${RETINAX_SOURCE:-default}"
+
 DEPLOY_DIR="$ROOT_DIR/deployments"
 mkdir -p "$DEPLOY_DIR"
 
@@ -88,9 +107,9 @@ verify_testnet_deployment() {
     fi
 
     if [ "$contract_name" = "vision_records" ]; then
-        if ! soroban contract invoke \
+        if ! "$CLI" contract invoke \
             --id "$contract_id" \
-            --source default \
+            --source "$SOURCE" \
             --network testnet \
             -- \
             version >/dev/null 2>&1; then
@@ -108,9 +127,9 @@ STACK_CONTRACTS=(audit key_manager identity access_control zk_verifier vision_re
 
 resolve_deployer() {
     local deployer
-    deployer=$(soroban keys address default 2>/dev/null || true)
+    deployer=$("$CLI" keys address "$SOURCE" 2>/dev/null || true)
     if [ -z "$deployer" ]; then
-        echo "ERROR: Could not resolve deployer address for identity 'default'." >&2
+        echo "ERROR: Could not resolve deployer address for identity '$SOURCE'." >&2
         exit 1
     fi
     printf '%s' "$deployer"
@@ -119,12 +138,24 @@ resolve_deployer() {
 invoke_contract() {
     local contract_id="$1"
     shift
-    soroban contract invoke \
+    "$CLI" contract invoke \
         --id "$contract_id" \
-        --source default \
+        --source "$SOURCE" \
         --network "$NETWORK" \
         -- \
         "$@" >&2
+}
+
+# Like invoke_contract, but prints the call's return value on stdout.
+invoke_contract_output() {
+    local contract_id="$1"
+    shift
+    "$CLI" contract invoke \
+        --id "$contract_id" \
+        --source "$SOURCE" \
+        --network "$NETWORK" \
+        -- \
+        "$@"
 }
 
 supports_admin_handoff() {
@@ -138,7 +169,7 @@ print_accept_admin_command() {
     local contract_id="$1"
 
     echo "The new admin must run this command to accept the handoff:"
-    echo "  soroban contract invoke --id \"$contract_id\" --source NEW_ADMIN_IDENTITY --network \"$NETWORK\" -- accept_admin --new_admin \"$ADMIN_ADDRESS\""
+    echo "  $CLI contract invoke --id \"$contract_id\" --source NEW_ADMIN_IDENTITY --network \"$NETWORK\" -- accept_admin --new_admin \"$ADMIN_ADDRESS\""
     echo "Replace NEW_ADMIN_IDENTITY with the Soroban identity holding the new admin key."
 }
 
@@ -202,9 +233,9 @@ deploy_wasm() {
 
     echo "Deploying $contract_name to $NETWORK..." >&2
     local contract_id
-    contract_id=$(soroban contract deploy \
+    contract_id=$("$CLI" contract deploy \
         --wasm "$wasm_path" \
-        --source default \
+        --source "$SOURCE" \
         --network "$NETWORK")
     printf '%s' "$contract_id"
 }
@@ -261,13 +292,21 @@ initialize_stack_contract() {
             echo "Initializing vision_records..." >&2
             invoke_contract "$contract_id" initialize --admin "$deployer"
             if [ -n "$key_manager_id" ]; then
-                local placeholder_root
-                placeholder_root="$(printf '00%.0s' {1..32})"
+                # vision_records derives a per-record key from this root on
+                # every write, so it must be a real key in key_manager.
+                local root_key_id
+                echo "Creating vision_records root key in key_manager $key_manager_id..." >&2
+                root_key_id=$(invoke_contract_output "$key_manager_id" create_master_key \
+                    --caller "$deployer" \
+                    --key_type 2 \
+                    --policy '{"max_uses":0,"not_before":0,"not_after":0,"allowed_ops":[]}' \
+                    --rotation_interval 0 \
+                    --key_bytes "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" | tr -d '"')
                 echo "Linking vision_records to key_manager $key_manager_id..." >&2
                 invoke_contract "$contract_id" set_key_manager \
                     --caller "$deployer" \
                     --manager "$key_manager_id" \
-                    --root_key_id "$placeholder_root"
+                    --root_key_id "$root_key_id"
                 linked="\"key_manager\": \"$key_manager_id\""
             fi
             if [ -n "$access_control_id" ]; then
@@ -378,7 +417,11 @@ deploy_stack() {
     echo "Deploying core stack to $NETWORK..."
     echo "Order: ${STACK_CONTRACTS[*]}"
     echo "Building contracts..."
-    cargo build --target wasm32-unknown-unknown --release
+    local build_args=()
+    for name in "${STACK_CONTRACTS[@]}"; do
+        build_args+=(-p "$name")
+    done
+    cargo build --target wasm32-unknown-unknown --release "${build_args[@]}"
 
     local deployer
     deployer=$(resolve_deployer)
@@ -409,7 +452,10 @@ deploy_stack() {
             "$deployer" \
             "${IDS[key_manager]:-}" \
             "${IDS[identity]:-}" \
-            "${IDS[zk_verifier]:-}")
+            "${IDS[zk_verifier]:-}" \
+            "${IDS[vision_records]:-}" \
+            "${IDS[clinical_records]:-}" \
+            "${IDS[access_control]:-}")
         local admin_handoff_status="not_requested"
         if [ -n "$ADMIN_ADDRESS" ]; then
             propose_admin_handoff "$name" "${IDS[$name]}" "$deployer"

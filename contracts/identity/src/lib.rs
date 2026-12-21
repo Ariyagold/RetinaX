@@ -419,6 +419,7 @@ impl IdentityContract {
         let result = recovery::execute_recovery(&env, &owner);
         if let Ok(ref new_addr) = result {
             Self::migrate_bound_credentials(&env, &owner, new_addr);
+            Self::migrate_did_control(&env, &owner, new_addr);
             events::emit_recovery_executed(&env, owner.clone(), new_addr.clone());
             events::emit_owner_status_changed(&env, owner, false);
             events::emit_owner_status_changed(&env, new_addr.clone(), true);
@@ -851,6 +852,45 @@ impl IdentityContract {
     // ── Internal helpers ─────────────────────────────────────────────────────
 
     /// Move credential bindings from a recovered identity to its new address.
+    /// Moves control of the recovered owner's DID to the new account, so the
+    /// recovered account can update it and the deactivated one cannot.
+    /// Verification keys registered by the lost account are removed. If the
+    /// new account already controls a DID, the old DID is left as it was.
+    fn migrate_did_control(env: &Env, from: &Address, to: &Address) {
+        let from_key = (Symbol::new(env, DID_PREFIX), from.clone());
+        let to_key = (Symbol::new(env, DID_PREFIX), to.clone());
+        let document: Option<DidDocument> = env.storage().persistent().get(&from_key);
+        let Some(mut document) = document else {
+            return;
+        };
+        if env.storage().persistent().has(&to_key) {
+            return;
+        }
+
+        let cred_key = (Symbol::new(env, HOLDER_BIND_PREFIX), to.clone());
+        document.credential_ids = env
+            .storage()
+            .persistent()
+            .get(&cred_key)
+            .unwrap_or_else(|| Vec::new(env));
+        document.controller = to.clone();
+        document.updated_at = env.ledger().timestamp();
+
+        let did_key = (Symbol::new(env, DID_PREFIX), document.did.clone());
+        env.storage().persistent().set(&did_key, &document);
+        env.storage().persistent().set(&to_key, &document);
+        env.storage().persistent().remove(&from_key);
+
+        let keys_removed = did::clear_keys(env, &document.did);
+        events::emit_did_controller_changed(
+            env,
+            document.did.clone(),
+            from.clone(),
+            to.clone(),
+            keys_removed,
+        );
+    }
+
     fn migrate_bound_credentials(env: &Env, from: &Address, to: &Address) {
         let from_key = (Symbol::new(env, HOLDER_BIND_PREFIX), from.clone());
         let creds: Option<Vec<BytesN<32>>> = env.storage().persistent().get(&from_key);

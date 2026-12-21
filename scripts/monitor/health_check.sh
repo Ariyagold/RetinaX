@@ -2,52 +2,71 @@
 #
 # health_check.sh
 #
-# A basic health check script for the Vision Records contract and Soroban RPC.
+# A basic health check script for a deployed Soroban contract and RPC.
 # This script can be run manually or triggered by a cronjob/external monitor
-# to ping the network and push metrics to a Prometheus pushgateway.
+# to ping the network and verify a contract is reachable and initialized.
 
 set -euo pipefail
 
 RPC_URL="${RPC_URL:-https://rpc-futurenet.stellar.org}"
 NETWORK_PASSPHRASE="${NETWORK_PASSPHRASE:-Test SDF Future Network ; October 2022}"
-
-# Dummy or configured contract ID
-CONTRACT_ID="${CONTRACT_ID:-CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM}"
+CONTRACT_ID="${CONTRACT_ID:-}"
 
 echo "Starting Health Check..."
 echo "RPC URL: $RPC_URL"
-echo "Target Contract: $CONTRACT_ID"
+echo "Target Contract: ${CONTRACT_ID:-<unset>}"
 
-# 1. Check if the RPC is reachable and responsive
-echo "Checking RPC endpoint..."
-response=$(curl -s -X POST -H 'Content-Type: application/json' \
-    -d '{"jsonrpc": "2.0", "id": 1, "method": "getHealth"}' \
-    "$RPC_URL" || echo "failed")
-
-if [[ "$response" == "failed" ]]; then
-    echo "ERROR: RPC endpoint is unreachable."
+if [[ -z "$CONTRACT_ID" ]]; then
+    echo "ERROR: CONTRACT_ID is required."
     exit 1
 fi
 
-if echo "$response" | grep -q '"status":"healthy"'; then
-    echo "RPC is healthy."
+CLI=""
+if command -v stellar >/dev/null 2>&1; then
+    CLI="stellar"
+elif command -v soroban >/dev/null 2>&1; then
+    CLI="soroban"
 else
-    # Some older soroban-rpc versions return just 'ok' or similar variants.
-    # Just checking for basic RPC json response is fallback.
-    if echo "$response" | grep -q '"jsonrpc":"2.0"'; then
-        echo "RPC responded, assuming healthy for now."
-    else
-         echo "ERROR: Unrecognized RPC health response: $response"
-         exit 1
-    fi
+    echo "ERROR: stellar or soroban CLI is required to check contract state."
+    exit 1
 fi
 
-# 2. Check contract state (dummy query, replace with actual state retrieval if needed)
-echo "Checking contract basic state via Soroban CLI (simulated/dry-run)..."
+# 1. Check if the RPC is reachable and responsive
+echo "Checking RPC endpoint..."
+response=$(curl -s --fail --max-time 10 -X POST -H 'Content-Type: application/json' \
+    -d '{"jsonrpc": "2.0", "id": 1, "method": "getHealth"}' \
+    "$RPC_URL") || {
+    echo "ERROR: RPC endpoint is unreachable."
+    exit 1
+}
 
-# In a production script, we'd run:
-# soroban contract read --id "$CONTRACT_ID" --rpc-url "$RPC_URL" --network-passphrase "$NETWORK_PASSPHRASE" ...
-# If this fails, we catch it and potentially push a failing metric to Prometheus Pushgateway.
+if echo "$response" | grep -q '"status":"healthy"'; then
+    echo "RPC is healthy."
+elif echo "$response" | grep -q '"jsonrpc":"2.0"'; then
+    echo "RPC responded, assuming healthy for now."
+else
+    echo "ERROR: Unrecognized RPC health response: $response"
+    exit 1
+fi
 
-echo "Health check completed successfully. 0 Errors."
-exit 0
+# 2. Check contract state via a read-only contract call.
+echo "Checking contract state via Stellar CLI..."
+if ! invoke_output=$("$CLI" contract invoke \
+    --id "$CONTRACT_ID" \
+    --rpc-url "$RPC_URL" \
+    --network-passphrase "$NETWORK_PASSPHRASE" \
+    -- \
+    is_initialized 2>&1); then
+    echo "ERROR: Contract check failed for $CONTRACT_ID"
+    echo "$invoke_output"
+    exit 1
+fi
+
+echo "$invoke_output"
+if echo "$invoke_output" | grep -Eq '(^|[^a-zA-Z0-9_])true([^a-zA-Z0-9_]|$)'; then
+    echo "Health check completed successfully."
+    exit 0
+fi
+
+echo "ERROR: Contract is not initialized."
+exit 1

@@ -237,3 +237,115 @@ fn test_uninitialized_contract_returns_not_initialized() {
     assert_eq!(client.try_cancel_tx(&caller, &tx_id), Err(Ok(err)));
     assert_eq!(client.try_veto_tx(&caller, &tx_id), Err(Ok(err)));
 }
+
+// ── Expiry / grace period (#606) ─────────────────────────────────────────────
+
+fn setup_expiry(env: &Env) -> (TimelockContractClient<'_>, Address, BytesN<32>) {
+    let contract_id = env.register(TimelockContract, ());
+    let client = TimelockContractClient::new(env, &contract_id);
+    let admin = Address::generate(env);
+    env.mock_all_auths();
+    client.initialize(&admin, &100u64);
+    client.set_grace_period(&admin, &1_000u64);
+
+    env.ledger().set_timestamp(1_000);
+    let tx_id = create_tx_id(env, 42);
+    // execute_after = 1_100, expires after 2_100
+    client.queue_tx(&admin, &tx_id, &100);
+    (client, admin, tx_id)
+}
+
+#[test]
+fn test_default_grace_period() {
+    let env = Env::default();
+    let contract_id = env.register(TimelockContract, ());
+    let client = TimelockContractClient::new(&env, &contract_id);
+    env.mock_all_auths();
+    client.initialize(&Address::generate(&env), &100u64);
+    assert_eq!(client.get_grace_period(), DEFAULT_GRACE_PERIOD);
+}
+
+#[test]
+fn test_execute_just_before_expiry_succeeds() {
+    let env = Env::default();
+    let (client, admin, tx_id) = setup_expiry(&env);
+    assert_eq!(client.get_expiry(&tx_id), 2_100);
+
+    env.ledger().set_timestamp(2_100);
+    client.execute_tx(&admin, &tx_id);
+    assert_eq!(client.get_queue().len(), 0);
+}
+
+#[test]
+fn test_execute_just_after_expiry_fails() {
+    let env = Env::default();
+    let (client, admin, tx_id) = setup_expiry(&env);
+
+    env.ledger().set_timestamp(2_101);
+    assert_eq!(
+        client.try_execute_tx(&admin, &tx_id),
+        Err(Ok(TimelockError::Expired))
+    );
+    // Still queued until someone cleans it up.
+    assert_eq!(client.get_queue().len(), 1);
+}
+
+#[test]
+fn test_prioritized_tx_still_expires() {
+    let env = Env::default();
+    let (client, admin, tx_id) = setup_expiry(&env);
+    client.prioritize_tx(&admin, &tx_id);
+
+    env.ledger().set_timestamp(2_101);
+    assert_eq!(
+        client.try_execute_tx(&admin, &tx_id),
+        Err(Ok(TimelockError::Expired))
+    );
+}
+
+#[test]
+fn test_anyone_can_expire_after_grace_period() {
+    let env = Env::default();
+    let (client, _admin, tx_id) = setup_expiry(&env);
+
+    // Not yet expired.
+    env.ledger().set_timestamp(2_100);
+    assert_eq!(
+        client.try_expire_tx(&tx_id),
+        Err(Ok(TimelockError::NotExpired))
+    );
+
+    env.ledger().set_timestamp(2_101);
+    client.expire_tx(&tx_id);
+    assert_eq!(client.get_queue().len(), 0);
+    assert_eq!(
+        client.try_expire_tx(&tx_id),
+        Err(Ok(TimelockError::TxNotFound))
+    );
+}
+
+#[test]
+fn test_expire_tx_requires_no_auth() {
+    let env = Env::default();
+    let (client, _admin, tx_id) = setup_expiry(&env);
+    env.ledger().set_timestamp(2_101);
+    client.expire_tx(&tx_id);
+    assert!(env.auths().is_empty());
+}
+
+#[test]
+fn test_set_grace_period_rules() {
+    let env = Env::default();
+    let (client, admin, _tx_id) = setup_expiry(&env);
+    let outsider = Address::generate(&env);
+    assert_eq!(
+        client.try_set_grace_period(&outsider, &10u64),
+        Err(Ok(TimelockError::Unauthorized))
+    );
+    assert_eq!(
+        client.try_set_grace_period(&admin, &0u64),
+        Err(Ok(TimelockError::InvalidGracePeriod))
+    );
+    client.set_grace_period(&admin, &5_000u64);
+    assert_eq!(client.get_grace_period(), 5_000);
+}

@@ -86,3 +86,19 @@ The contract provides emergency approval and key reconstruction workflows:
 1. **Multi-Party Consensus**: Emergency reconstruction requires `emergency_threshold` independent approvals from verified guardians, providing cryptographic protection against unilateral actions.
 2. **Clinical Urgency**: In urgent medical situations where an owner is hospitalized or incapacitated, requiring guardians to wait for an inactivity timeout and grace period would endanger patient care.
 3. **Separation of Concerns**: The deadman switch is an automated inactivity fail-safe, whereas emergency reconstruction is an active, multi-guardian override.
+
+## Emergency Pause
+
+The vault admin can call `pause(admin)` / `unpause(admin)`; `is_paused()`
+reports the state. The switch is `common::pausable`.
+
+While paused, `configure_vault`, `reconstruct_key`, `submit_emergency_approval`,
+`emergency_reconstruct`, `rotate_key`, `trigger_deadman_release`,
+`migrate_vault`, `add_supported_asset`, `remove_supported_asset`, `deposit` and
+`transfer_between_vaults` fail with `VaultError::Paused` (16).
+
+Reads, `touch_activity` and owner `withdraw` stay open. Withdrawals are an exit:
+keeping them open means a pause never traps an owner's balance, matching how
+delisting an asset already leaves withdrawals open. Keeping `touch_activity`
+open lets owners keep proving liveness, so no dead-man timer runs out because of
+the pause. See `docs/runbook/incident-response.md` for the commands.

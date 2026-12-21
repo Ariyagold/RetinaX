@@ -5,6 +5,20 @@
 version = 2
 unmaintained = "workspace"
 yanked = "warn"
+# Keep in sync with .cargo/audit.toml. Remove an entry when an SDK release fixes it.
+ignore = [
+    { id = "RUSTSEC-2026-0387", reason = "Host-side only (soroban-env-host, not in wasm32 contract builds); no soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+    { id = "RUSTSEC-2026-0620", reason = "Host-side only (soroban-env-host, not in wasm32 contract builds); no soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+    { id = "RUSTSEC-2026-0574", reason = "heapless 0.8.0 via stellar-strkey, which only uses Vec<u8>/String; the affected types are not reachable. No soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+    { id = "RUSTSEC-2026-0575", reason = "heapless 0.8.0 via stellar-strkey, which only uses Vec<u8>/String; the affected types are not reachable. No soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+    { id = "RUSTSEC-2026-0576", reason = "heapless 0.8.0 via stellar-strkey, which only uses Vec<u8>/String; the affected types are not reachable. No soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+    { id = "RUSTSEC-2026-0577", reason = "heapless 0.8.0 via stellar-strkey, which only uses Vec<u8>/String; the affected types are not reachable. No soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+    { id = "RUSTSEC-2026-0578", reason = "heapless 0.8.0 via stellar-strkey, which only uses Vec<u8>/String; the affected types are not reachable. No soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+    { id = "RUSTSEC-2026-0579", reason = "heapless 0.8.0 via stellar-strkey, which only uses Vec<u8>/String; the affected types are not reachable. No soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+    { id = "RUSTSEC-2026-0580", reason = "heapless 0.8.0 via stellar-strkey, which only uses Vec<u8>/String; the affected types are not reachable. No soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+    { id = "RUSTSEC-2026-0581", reason = "heapless 0.8.0 via stellar-strkey, which only uses Vec<u8>/String; the affected types are not reachable. No soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+    { id = "RUSTSEC-2026-0582", reason = "heapless 0.8.0 via stellar-strkey, which only uses Vec<u8>/String; the affected types are not reachable. No soroban-sdk release up to 30.1.0 fixes it. See .cargo/audit.toml (#647)." },
+]
 
 [licenses]
 version = 2

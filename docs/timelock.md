@@ -75,7 +75,11 @@ A transaction queued in the Timelock transitions through distinct states:
 4. **Execution (`execute_tx`)**:
    - Once `now >= execute_after` (or `priority == true`), the administrator calls `execute_tx`.
    - The transaction is removed from the queue, and a `TX_EXEC` event is published.
-5. **Cancellation or Veto (`cancel_tx` / `veto_tx`)**:
+5. **Expiry (`expire_tx`)**:
+   - A queued transaction can only be executed until `execute_after + grace_period` (inclusive). The grace period defaults to 14 days (`DEFAULT_GRACE_PERIOD`) and the admin can change it with `set_grace_period`.
+   - After that, `execute_tx` fails with `TimelockError::Expired`, even for prioritized transactions, so an approval cannot be acted on years later when nobody remembers why it was given.
+   - Anyone can call `expire_tx(id)` to remove an expired transaction from the queue; it emits `TX_EXPD`. Calling it before expiry fails with `NotExpired`.
+6. **Cancellation or Veto (`cancel_tx` / `veto_tx`)**:
    - Either the administrator or the designated guardian can cancel or veto a queued transaction at any time prior to execution.
    - The transaction is purged from the queue, emitting `TX_CNCL` or `TX_VETO`.
 
@@ -89,13 +93,13 @@ The Timelock contract enforces strict role boundaries:
 | :--- | :--- | :--- | :--- |
 | **Admin** | `ADMIN` (Instance) | Queue, prioritize, execute, cancel, veto, set guardian | `caller.require_auth()` + `caller == admin` |
 | **Guardian** | `GUARD` (Instance) | Cancel, veto queued transactions | `caller.require_auth()` + `caller == admin \|\| caller == guardian` |
-| **Public / Any** | N/A | Read-only getters (`get_admin`, `get_min_delay`, `get_queue`, `get_tx`, `get_guardian`) | None (read-only queries) |
+| **Public / Any** | N/A | Read-only getters (`get_admin`, `get_min_delay`, `get_grace_period`, `get_queue`, `get_tx`, `get_expiry`, `get_guardian`) and `expire_tx` for expired transactions | None |
 
 ---
 
 ## 4. Error Reference (`TimelockError`)
 
-The `TimelockError` enum defines 7 canonical error variants with numeric codes 1 through 7:
+The `TimelockError` enum defines 10 canonical error variants with numeric codes 1 through 10:
 
 | Error Variant | Code | Trigger Condition |
 | :--- | :---: | :--- |
@@ -106,6 +110,9 @@ The `TimelockError` enum defines 7 canonical error variants with numeric codes 1
 | **`TxNotFound`** | `5` | `get_tx`, `prioritize_tx`, `execute_tx`, `cancel_tx`, or `veto_tx` targets a transaction `id` not in the queue. |
 | **`TooEarly`** | `6` | `execute_tx` is invoked when `now < execute_after` and `priority` is `false`. |
 | **`DelayTooShort`** | `7` | `queue_tx` is called with a `delay` parameter less than the contract's configured `min_delay`. |
+| **`Expired`** | `8` | `execute_tx` is invoked when `now > execute_after + grace_period`. |
+| **`NotExpired`** | `9` | `expire_tx` is invoked while the transaction can still be executed. |
+| **`InvalidGracePeriod`** | `10` | `set_grace_period` is called with `0`. |
 
 ---
 
@@ -145,7 +152,21 @@ Returns the entire list of currently queued transactions.
 Returns the `Tx` entry matching the given identifier.
 - **Errors**: `NotInitialized`, `TxNotFound`
 
+#### `get_grace_period(env: Env) -> Result<u64, TimelockError>`
+Returns the execution window in seconds after `execute_after` (default `DEFAULT_GRACE_PERIOD` = 1,209,600 s, 14 days).
+
+#### `get_expiry(env: Env, id: BytesN<32>) -> Result<u64, TimelockError>`
+Returns the last timestamp at which `id` can be executed: `execute_after + grace_period`.
+
 ### Transaction Management
+
+#### `set_grace_period(env: Env, caller: Address, grace: u64) -> Result<(), TimelockError>`
+Admin only. Sets the grace period for every queued transaction, including ones already queued. Emits `TX_GRACE`.
+- **Errors**: `NotInitialized`, `Unauthorized`, `InvalidGracePeriod` (`grace == 0`)
+
+#### `expire_tx(env: Env, id: BytesN<32>) -> Result<(), TimelockError>`
+Callable by anyone, no authorization. Removes `id` from the queue once `now > execute_after + grace_period` and emits `TX_EXPD` with the current timestamp.
+- **Errors**: `NotInitialized`, `TxNotFound`, `NotExpired`
 
 #### `queue_tx(env: Env, caller: Address, id: BytesN<32>, delay: u64) -> Result<u64, TimelockError>`
 Queues a new transaction with a specified delay.
@@ -163,7 +184,7 @@ Flags a queued transaction as prioritized to bypass timestamp delays.
 #### `execute_tx(env: Env, caller: Address, id: BytesN<32>) -> Result<(), TimelockError>`
 Executes and dequeues a transaction after its timelock delay has elapsed (or if prioritized).
 - **Authorization**: `caller.require_auth()`, requires `caller == admin`
-- **Errors**: `NotInitialized`, `Unauthorized`, `TxNotFound`, `TooEarly`
+- **Errors**: `NotInitialized`, `Unauthorized`, `TxNotFound`, `TooEarly`, `Expired` (`now > execute_after + grace_period`, prioritized or not)
 - **Events**: Publishes `("TX_EXEC", id, caller)` with data `now`.
 
 #### `cancel_tx(env: Env, caller: Address, id: BytesN<32>) -> Result<(), TimelockError>`

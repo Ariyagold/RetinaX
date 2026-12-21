@@ -381,7 +381,8 @@ fn test_deadman_release_with_grace_period_allowed_after_grace_ends() {
     );
 
     // Advance past inactivity + grace period: 1000 + 3600 + 600 + 1 = 5201
-    env.ledger().set_timestamp(1_000 + inactivity_secs + grace_period_secs + 1);
+    env.ledger()
+        .set_timestamp(1_000 + inactivity_secs + grace_period_secs + 1);
 
     let result = vault.trigger_deadman_release(&owner);
     assert!(result);
@@ -428,7 +429,10 @@ fn test_legacy_vault_record_backward_compatibility() {
 
     // Before inactivity timeout, release rejected
     env.ledger().set_timestamp(1_000 + 3_000);
-    assert_eq!(vault.try_trigger_deadman_release(&owner), Err(Ok(VaultError::DeadmanNotReady)));
+    assert_eq!(
+        vault.try_trigger_deadman_release(&owner),
+        Err(Ok(VaultError::DeadmanNotReady))
+    );
 
     // After inactivity timeout (grace period is 0), release succeeds
     env.ledger().set_timestamp(1_000 + 3_601);
@@ -474,4 +478,48 @@ fn test_legacy_vault_record_explicit_migration() {
     let retrieved = vault.get_vault(&owner);
     assert_eq!(retrieved.policy.grace_period_secs, 0);
     assert_eq!(vault.get_grace_period(&owner), 0);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Emergency pause (#598)
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn test_pause_blocks_key_and_fund_operations() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let (vault, identity, admin, owner) = setup_vault(&env);
+    add_guardians(&env, &identity, &owner, 3);
+
+    let seed = BytesN::from_array(&env, &[9u8; 32]);
+    let data_ref = String::from_str(&env, "hash");
+
+    vault.pause(&admin);
+    assert!(vault.is_paused());
+
+    assert_eq!(
+        vault.try_configure_vault(&owner, &2, &3, &3, &3600, &data_ref, &seed, &None),
+        Err(Ok(VaultError::Paused))
+    );
+    let asset = Address::generate(&env);
+    assert_eq!(
+        vault.try_add_supported_asset(&admin, &asset),
+        Err(Ok(VaultError::Paused))
+    );
+    assert_eq!(
+        vault.try_trigger_deadman_release(&owner),
+        Err(Ok(VaultError::Paused))
+    );
+
+    vault.unpause(&admin);
+    assert!(!vault.is_paused());
+    vault.configure_vault(&owner, &2, &3, &3, &3600, &data_ref, &seed, &None);
+}
+
+#[test]
+fn test_pause_requires_admin() {
+    let env = Env::default();
+    let (vault, _identity, _admin, owner) = setup_vault(&env);
+    assert_eq!(vault.try_pause(&owner), Err(Ok(VaultError::Unauthorized)));
+    assert!(!vault.is_paused());
 }

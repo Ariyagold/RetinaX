@@ -504,6 +504,7 @@ fn test_verify_sync_consistent() {
         &resource_type,
         &record_hash,
     );
+    client.update_exchange_status(&admin, &exchange_id, &SyncStatus::InProgress);
 
     let verification_id = String::from_str(&env, "ver-001");
     let source_hash = String::from_str(&env, "hash_abc");
@@ -560,6 +561,7 @@ fn test_verify_sync_inconsistent() {
         &resource_type,
         &record_hash,
     );
+    client.update_exchange_status(&admin, &exchange_id, &SyncStatus::InProgress);
 
     let verification_id = String::from_str(&env, "ver-001");
     let source_hash = String::from_str(&env, "hash_abc");

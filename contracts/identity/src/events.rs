@@ -171,6 +171,43 @@ pub fn emit_recovery_executed(env: &Env, old_address: Address, new_address: Addr
     );
 }
 
+/// Event payload emitted when social recovery moves control of a DID.
+/// Topic: `("STREAM", "ID_DCTRL")`
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DidControllerChangedEvent {
+    /// The DID whose controller changed.
+    pub did: String,
+    /// The deactivated account that used to control the DID.
+    pub old_controller: Address,
+    /// The recovered account that now controls the DID.
+    pub new_controller: Address,
+    /// Number of verification keys removed because they belonged to the old account.
+    pub keys_removed: u32,
+    /// Ledger timestamp of the change.
+    pub timestamp: u64,
+}
+
+/// Emit a streaming event when a DID's controller changes after recovery.
+pub fn emit_did_controller_changed(
+    env: &Env,
+    did: String,
+    old_controller: Address,
+    new_controller: Address,
+    keys_removed: u32,
+) {
+    env.events().publish(
+        (symbol_short!("STREAM"), symbol_short!("ID_DCTRL")),
+        DidControllerChangedEvent {
+            did,
+            old_controller,
+            new_controller,
+            keys_removed,
+            timestamp: env.ledger().timestamp(),
+        },
+    );
+}
+
 /// Emit a streaming event when recovery is cancelled.
 pub fn emit_recovery_cancelled(env: &Env, owner: Address) {
     env.events().publish(

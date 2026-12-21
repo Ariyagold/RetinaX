@@ -393,6 +393,8 @@ fn test_sync_verification_consistent_hashes_transitions_to_completed() {
         &String::from_str(&s.env, "Patient"),
         &fhir_hash,
     );
+    s.client
+        .update_exchange_status(&s.admin, &exchange_id, &SyncStatus::InProgress);
 
     let verification = s.client.verify_sync(
         &s.admin,
@@ -429,6 +431,8 @@ fn test_sync_verification_mismatched_hashes_marks_partial_success() {
         &String::from_str(&s.env, "Observation"),
         &String::from_str(&s.env, "sha256:original-hash"),
     );
+    s.client
+        .update_exchange_status(&s.admin, &exchange_id, &SyncStatus::InProgress);
 
     let mut discrepancies = Vec::new(&s.env);
     discrepancies.push_back(String::from_str(
@@ -502,6 +506,8 @@ fn test_sync_verification_reconstructed_from_ledger() {
         &String::from_str(&s.env, "DiagnosticReport"),
         &String::from_str(&s.env, "sha256:diag-hash"),
     );
+    s.client
+        .update_exchange_status(&s.admin, &exchange_id, &SyncStatus::InProgress);
 
     let mut discrepancies = Vec::new(&s.env);
     discrepancies.push_back(String::from_str(

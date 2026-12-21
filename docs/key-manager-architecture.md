@@ -346,6 +346,19 @@ The contract implements multi-level access control:
 
 ---
 
+### Emergency Pause
+
+The admin can call `pause(admin)` / `unpause(admin)`; `is_paused()` reports the
+state. The switch is `common::pausable`, shared with `treasury` and `vault`.
+
+While paused, `set_identity_contract`, `create_master_key`, `derive_key`,
+`use_key`, `rotate_key`, `initiate_recovery`, `approve_recovery` and
+`execute_recovery` fail with `ContractError::Paused` (16).
+
+`revoke_key` and `cancel_recovery` stay open because they reduce exposure during
+a key incident; reads (including `derive_record_key*` and `attest_key`) stay
+open too. See `docs/runbook/incident-response.md` for the commands.
+
 ## Storage Architecture
 
 The contract uses Soroban's three-tier storage system strategically:
