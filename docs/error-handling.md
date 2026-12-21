@@ -1,6 +1,6 @@
 # Error Handling and Recovery
 
-This guide describes how integrators and maintainers should handle contract errors. Numeric codes and variant names are maintained in [Contract Error Code Reference](error-codes.md). Example negative tests are documented in [Error Handling and Negative Test Scenarios](error_scenarios.md).
+This guide describes how integrators and maintainers should handle contract errors. Numeric codes and variant names are maintained in [Contract Error Code Reference](error-codes.md). The tables there are generated from the `#[contracterror]` enums, and `python3 scripts/error_codes.py decode <contract> <code>` explains an `Error(Contract, #N)` for a given contract. Example negative tests are documented in [Error Handling and Negative Test Scenarios](error_scenarios.md).
 
 ## Handling Contract Results
 

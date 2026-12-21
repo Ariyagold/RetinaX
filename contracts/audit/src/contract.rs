@@ -62,6 +62,21 @@ pub struct SegmentInfo {
     pub next_sequence: u64,
 }
 
+/// Largest page any `*_page` view returns, whatever `limit` the caller asks for.
+pub const MAX_PAGE_SIZE: u32 = 100;
+
+/// Slice `[start, start + min(limit, MAX_PAGE_SIZE))` out of `items`, clamped to its length.
+fn page_bounds(len: u32, start: u32, limit: u32) -> Option<(u32, u32)> {
+    if start >= len {
+        return None;
+    }
+    let end = start.saturating_add(limit.min(MAX_PAGE_SIZE)).min(len);
+    if end <= start {
+        return None;
+    }
+    Some((start, end))
+}
+
 const ADMIN: Symbol = symbol_short!("ADMIN");
 const SEGMENTS: Symbol = symbol_short!("SEGMENTS");
 const CHECKPOINTS: Symbol = symbol_short!("CHK_HIST");
@@ -142,6 +157,21 @@ impl AuditContract {
         Ok(sequence)
     }
 
+    /// One page of a segment's entries, at most `MAX_PAGE_SIZE` per call.
+    pub fn get_entries_page(
+        env: Env,
+        segment_id: Symbol,
+        start: u32,
+        limit: u32,
+    ) -> Result<Vec<AuditLogEntry>, Error> {
+        let entries = Self::get_entries(env.clone(), segment_id)?;
+        Ok(match page_bounds(entries.len(), start, limit) {
+            Some((a, b)) => entries.slice(a..b),
+            None => Vec::new(&env),
+        })
+    }
+
+    /// All entries of a segment. Unbounded: prefer `get_entries_page`.
     pub fn get_entries(env: Env, segment_id: Symbol) -> Result<Vec<AuditLogEntry>, Error> {
         let segment_info: SegmentInfo = env
             .storage()

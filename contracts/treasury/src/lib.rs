@@ -131,9 +131,25 @@ pub enum ContractError {
     CliffNotReached = 21,
     NoClaimableTokens = 22,
     InvalidStreamSchedule = 23,
+    /// The contract is paused; fund-moving entry points are disabled.
+    Paused = 24,
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
+
+/// Fails with `ContractError::Paused` while the emergency pause is active.
+fn ensure_not_paused(env: &Env) -> Result<(), ContractError> {
+    common::pausable::require_not_paused(env).map_err(|_| ContractError::Paused)
+}
+
+fn require_config_admin(env: &Env, admin: &Address) -> Result<(), ContractError> {
+    admin.require_auth();
+    let cfg = load_config(env)?;
+    if cfg.admin != *admin {
+        return Err(ContractError::UnauthorisedAdmin);
+    }
+    Ok(())
+}
 
 fn is_signer(env: &Env, who: &Address) -> Result<bool, ContractError> {
     let cfg: TreasuryConfig = env
@@ -261,6 +277,31 @@ impl TreasuryContract {
         Ok(())
     }
 
+    // ── Emergency pause ─────────────────────────────────────────────────────────
+
+    /// Pause every fund-moving entry point (admin only).
+    ///
+    /// Blocked while paused: `governor_spend`, proposal creation, approval and
+    /// execution, `create_stream` and `cancel_stream`. Read functions and
+    /// stream `claim` (a recipient exit) stay available.
+    pub fn pause(env: Env, admin: Address) -> Result<(), ContractError> {
+        require_config_admin(&env, &admin)?;
+        common::pausable::pause(&env, &admin);
+        Ok(())
+    }
+
+    /// Lift the emergency pause (admin only).
+    pub fn unpause(env: Env, admin: Address) -> Result<(), ContractError> {
+        require_config_admin(&env, &admin)?;
+        common::pausable::unpause(&env, &admin);
+        Ok(())
+    }
+
+    /// Returns `true` while the emergency pause is active.
+    pub fn is_paused(env: Env) -> bool {
+        common::pausable::is_paused(&env)
+    }
+
     pub fn set_dex_router(env: Env, admin: Address, router: Address) -> Result<(), ContractError> {
         admin.require_auth();
         let mut cfg = load_config(&env)?;
@@ -370,6 +411,7 @@ impl TreasuryContract {
         amount: i128,
         category: Symbol,
     ) -> Result<(), ContractError> {
+        ensure_not_paused(&env)?;
         caller.require_auth();
 
         let governor: Address = env
@@ -426,6 +468,7 @@ impl TreasuryContract {
         description: String,
         expires_at: u64,
     ) -> Result<Proposal, ContractError> {
+        ensure_not_paused(&env)?;
         proposer.require_auth();
 
         if amount <= 0 {
@@ -464,6 +507,7 @@ impl TreasuryContract {
         description: String,
         expires_at: u64,
     ) -> Result<Proposal, ContractError> {
+        ensure_not_paused(&env)?;
         proposer.require_auth();
 
         if amount_in <= 0 || min_out <= 0 {
@@ -557,6 +601,7 @@ impl TreasuryContract {
     }
 
     pub fn approve_proposal(env: Env, signer: Address, id: u64) -> Result<(), ContractError> {
+        ensure_not_paused(&env)?;
         signer.require_auth();
 
         if !is_signer(&env, &signer)? {
@@ -594,6 +639,7 @@ impl TreasuryContract {
     }
 
     pub fn execute_proposal(env: Env, signer: Address, id: u64) -> Result<(), ContractError> {
+        ensure_not_paused(&env)?;
         signer.require_auth();
 
         if !is_signer(&env, &signer)? {
@@ -759,6 +805,7 @@ impl TreasuryContract {
         rate: i128,
         cliff: u64,
     ) -> Result<u64, ContractError> {
+        ensure_not_paused(&env)?;
         caller.require_auth();
 
         let governor: Option<Address> = env.storage().instance().get(&GOVERNOR);
@@ -878,6 +925,7 @@ impl TreasuryContract {
     }
 
     pub fn cancel_stream(env: Env, caller: Address, stream_id: u64) -> Result<(), ContractError> {
+        ensure_not_paused(&env)?;
         caller.require_auth();
 
         let mut stream: Stream = env

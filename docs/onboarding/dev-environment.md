@@ -48,6 +48,26 @@ soroban --version
 
 If a contract build reports a CLI/SDK mismatch, install a newer Soroban CLI and confirm the version against the project SDK in `Cargo.toml`.
 
+## Local Sandbox with Demo Data
+
+To go from a clean checkout to a readable record in one command:
+
+```bash
+./scripts/sandbox.sh
+```
+
+It needs Docker, the `stellar` CLI (`cargo install --locked stellar-cli`) and the `wasm32-unknown-unknown` target. The script:
+
+1. starts a local Stellar network (`stellar container start local`, RPC at `http://localhost:8000/rpc`), or reuses one already running;
+2. creates and funds a `retinax-sandbox` deployer identity;
+3. builds and deploys the core stack with `scripts/deploy.sh local stack` (contract IDs in `deployments/local_stack.json`);
+4. registers fictional users in `vision_records` (`Dr. Demo Optometrist`, `Dr. Demo Ophthalmologist`, `Demo Patient Alpha`, `Demo Patient Beta`, each with a CLI identity of the same name) and writes three demo records whose hashes are SHA-256 digests of placeholder text;
+5. reads the first record back as `demo-patient-alpha` and prints it.
+
+`./scripts/sandbox.sh --no-network` uses a network you started yourself (set `RETINAX_RPC_URL` if it is not on port 8000), and `./scripts/sandbox.sh --stop` stops the container. Running it again redeploys a fresh stack on the same network.
+
+`scripts/deploy.sh` now picks the `stellar` CLI when it is installed (falling back to `soroban`; override with `RETINAX_CLI`) and signs with the identity in `RETINAX_SOURCE` (default `default`).
+
 ## Node.js and Website Tooling
 
 The website has no build step, but its JavaScript tests and quality checks run with Node.js 20+ and npm.

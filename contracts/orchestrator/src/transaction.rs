@@ -37,11 +37,15 @@ impl<'a> TransactionManager<'a> {
                 args.push_back(param.into_val(self.env));
             }
 
-            // invoke_contract panics on failure; Soroban runtime catches it
-            // For orchestrated transactions, the caller should handle panics
-            let _result: Val =
-                self.env
-                    .invoke_contract(&operation.contract_address, &func_sym, args);
+            // invoke_contract panics on failure; use try_invoke_contract so callers get Err
+            match self.env.try_invoke_contract::<Val, soroban_sdk::Error>(
+                &operation.contract_address,
+                &func_sym,
+                args,
+            ) {
+                Ok(Ok(_)) => {}
+                _ => return Err(TransactionError::ContractCallFailed),
+            }
 
             operation.prepared = true;
             prepared_operations.push_back(operation.clone());
@@ -85,9 +89,14 @@ impl<'a> TransactionManager<'a> {
                 args.push_back(param.into_val(self.env));
             }
 
-            let _result: Val =
-                self.env
-                    .invoke_contract(&operation.contract_address, &func_sym, args);
+            match self.env.try_invoke_contract::<Val, soroban_sdk::Error>(
+                &operation.contract_address,
+                &func_sym,
+                args,
+            ) {
+                Ok(Ok(_)) => {}
+                _ => return Err(TransactionError::ContractCallFailed),
+            }
 
             operation.committed = true;
             committed_operations.push_back(operation.clone());

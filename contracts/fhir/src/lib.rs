@@ -9,8 +9,8 @@ pub mod types;
 pub mod validation;
 pub use types::FhirError;
 use types::{
-    DiagnosticReport, Gender, MedicationRequest, MinimalPatient, Observation, ObservationStatus,
-    Patient,
+    AllergyIntolerance, DiagnosticReport, Gender, MedicationRequest, MinimalPatient, Observation,
+    ObservationStatus, Patient,
 };
 
 use common::migration::{self, FieldTransform, Migration};
@@ -292,6 +292,24 @@ impl FhirContract {
         request: MedicationRequest,
     ) -> Result<(), FhirError> {
         validation::validate_medication_request_r4(&request)
+    }
+
+    /// Validates an [`AllergyIntolerance`] against FHIR R4 (`patient`
+    /// required, invariants `ait-1`/`ait-2` on clinical and verification
+    /// status) and the RetinaX coded-data rules: the substance is a SNOMED CT
+    /// or RxNorm code, reaction manifestations are SNOMED CT codes, and no
+    /// free text is accepted.
+    ///
+    /// # Errors
+    /// * `InvalidRecordData` – a required field is missing, an id is not an
+    ///   opaque resource id, or a status invariant is broken.
+    /// * `InvalidPayload`    – unsupported coding system, malformed code,
+    ///   duplicate category, or too many reactions.
+    pub fn validate_allergy_intolerance(
+        _env: Env,
+        allergy: AllergyIntolerance,
+    ) -> Result<(), FhirError> {
+        validation::validate_allergy_intolerance_r4(&allergy)
     }
 }
 

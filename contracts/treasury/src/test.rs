@@ -320,3 +320,85 @@ fn test_stream_cancellation_and_underflow_prevention() {
     // Underflow test: claimable amount calculation returns 0 without panicking
     assert_eq!(client.get_claimable_amount(&stream_id2), 0i128);
 }
+
+// ── Emergency pause (#598) ──────────────────────────────────────────────────
+
+#[test]
+fn test_pause_blocks_fund_moving_entry_points() {
+    let (env, client, signer1, signer2, asset1, _, _) = setup();
+    env.ledger().set_timestamp(100);
+    let recipient = Address::generate(&env);
+    let category = Symbol::new(&env, "OPS");
+
+    let proposal = client.create_transfer_proposal(
+        &signer1,
+        &asset1,
+        &recipient,
+        &100i128,
+        &category,
+        &String::from_str(&env, "before pause"),
+        &1_000u64,
+    );
+    let stream_id = client.create_stream(
+        &signer1, &recipient, &asset1, &1000i128, &100u64, &200u64, &10i128, &100u64,
+    );
+
+    client.pause(&signer1);
+    assert!(client.is_paused());
+
+    assert_eq!(
+        client.try_create_transfer_proposal(
+            &signer1,
+            &asset1,
+            &recipient,
+            &100i128,
+            &category,
+            &String::from_str(&env, "during pause"),
+            &1_000u64,
+        ),
+        Err(Ok(crate::ContractError::Paused))
+    );
+    assert_eq!(
+        client.try_approve_proposal(&signer2, &proposal.id),
+        Err(Ok(crate::ContractError::Paused))
+    );
+    assert_eq!(
+        client.try_execute_proposal(&signer1, &proposal.id),
+        Err(Ok(crate::ContractError::Paused))
+    );
+    assert_eq!(
+        client.try_create_stream(
+            &signer1, &recipient, &asset1, &1000i128, &100u64, &200u64, &10i128, &100u64,
+        ),
+        Err(Ok(crate::ContractError::Paused))
+    );
+    assert_eq!(
+        client.try_cancel_stream(&signer1, &stream_id),
+        Err(Ok(crate::ContractError::Paused))
+    );
+
+    // Reads and recipient exits stay open.
+    assert!(client.get_proposal(&proposal.id).is_some());
+    env.ledger().set_timestamp(150);
+    assert_eq!(client.claim(&recipient, &stream_id), 500i128);
+
+    client.unpause(&signer1);
+    assert!(!client.is_paused());
+    client.approve_proposal(&signer2, &proposal.id);
+    client.execute_proposal(&signer1, &proposal.id);
+}
+
+#[test]
+fn test_only_admin_can_pause() {
+    let (env, client, _, signer2, _, _, _) = setup();
+    let outsider = Address::generate(&env);
+    assert_eq!(
+        client.try_pause(&outsider),
+        Err(Ok(crate::ContractError::UnauthorisedAdmin))
+    );
+    assert_eq!(
+        client.try_pause(&signer2),
+        Err(Ok(crate::ContractError::UnauthorisedAdmin))
+    );
+    assert!(!client.is_paused());
+}
