@@ -566,7 +566,7 @@ soroban contract invoke --id <ACCESS_CONTROL_ID> --network <NETWORK> -- --fn get
 - `contracts/access_control/src/whitelist.rs` — whitelist enforcement
 - `docs/rbac-quick-reference.md` — role/permission base matrix
 - `docs/access-control-architecture.md` — design background (see §6.3 for known drift)
-- `docs/adr/014-access-control-micro-contract.md` — extraction decision and migration path
+- `docs/adr/0014-access-control-micro-contract.md` — extraction decision and migration path
 - `docs/storage-key-conventions.md` — storage key registry
 - `docs/emergency-protocol.md` — record-level emergency access
 - `docs/runbook/incident-response.md` — circuit breaker, emergency grant revocation, key compromise
