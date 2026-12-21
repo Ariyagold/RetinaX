@@ -1,0 +1,54 @@
+name: Error codes and storage layout
+
+on:
+  pull_request:
+    paths:
+      - 'contracts/**'
+      - 'docs/error-codes.md'
+      - 'scripts/error_codes.py'
+      - 'scripts/check_storage_layout.py'
+      - '.github/workflows/contract-metadata-check.yml'
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  error-codes:
+    name: docs/error-codes.md is current
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: python3 scripts/error_codes.py check
+
+  storage-layout:
+    name: storage layout changes have migrations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Check stored types against contracts/storage_layout.json
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            base="origin/$BASE_REF"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            base="$BEFORE"
+          else
+            base=""
+          fi
+          if [ -n "$base" ]; then
+            python3 scripts/check_storage_layout.py check --base "$base"
+          else
+            python3 scripts/check_storage_layout.py check
+          fi

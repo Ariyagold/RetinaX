@@ -139,3 +139,24 @@ See: `.github/workflows/storage-keys-check.yml`
 **Last Updated**: 2026-10-17
 **Audited By**: greyforreal
 **Status**: ✅ No critical collisions detected
+
+## Stored Type Layouts
+
+Keys are only half of storage safety: the value under a key must still decode
+after an upgrade. Soroban stores a `#[contracttype]` struct as a map keyed by
+field name, so adding, removing, renaming or retyping a field makes entries
+written by the previous release unreadable.
+
+`contracts/storage_layout.json` records the layout (field names and types, or
+enum variants) of every `#[contracttype]` in `contracts/*/src`. CI runs
+
+```bash
+python3 scripts/check_storage_layout.py check --base origin/main
+```
+
+which fails when the code no longer matches the file, or when the file changed a
+layout since the target branch without recording a migration. Appending a
+variant to the end of an enum, and adding new types, need no migration.
+`scripts/check_storage_collisions.sh` runs the same check locally. The procedure
+for an intended change is in [docs/runbook/upgrades.md](runbook/upgrades.md#storage-layout-changes).
+

@@ -77,4 +77,13 @@ else
     echo "- Ensure each contract uses unique storage keys"
 fi
 
+# Issue #646: stored type layouts must match contracts/storage_layout.json, and
+# a layout change needs a recorded migration.
+echo ""
+echo "🔍 Checking storage layout of #[contracttype] types..."
+if ! python3 "$(dirname "$0")/check_storage_layout.py" check; then
+    EXIT_CODE=1
+    echo "❌ Storage layout check failed (see docs/runbook/upgrades.md)"
+fi
+
 exit $EXIT_CODE
