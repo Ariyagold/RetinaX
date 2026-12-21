@@ -31,6 +31,7 @@ fn unrestricted_policy(env: &Env) -> KeyPolicy {
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(env),
     }
 }
@@ -61,6 +62,7 @@ fn test_use_key_before_not_before_is_rejected() {
         max_uses: 0,
         not_before: 2_000, // key not valid until t=2000
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_id = make_key(&env, &client, &admin, policy);
@@ -81,6 +83,7 @@ fn test_use_key_after_not_before_is_allowed() {
         max_uses: 0,
         not_before: 2_000,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_id = make_key(&env, &client, &admin, policy);
@@ -107,6 +110,7 @@ fn test_use_key_past_not_after_is_rejected() {
         max_uses: 0,
         not_before: 0,
         not_after: 1_000, // expires at t=1000
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_id = make_key(&env, &client, &admin, policy);
@@ -129,6 +133,7 @@ fn test_use_key_at_not_after_boundary_is_allowed() {
         max_uses: 0,
         not_before: 0,
         not_after: 1_000,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_id = make_key(&env, &client, &admin, policy);
@@ -148,6 +153,7 @@ fn test_create_key_with_inverted_time_window_rejected() {
         max_uses: 0,
         not_before: 5_000,
         not_after: 4_000, // not_after <= not_before — invalid
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_bytes = BytesN::from_array(&env, &[2u8; 32]);
@@ -169,6 +175,7 @@ fn test_max_uses_one_allows_single_use_then_rejects() {
         max_uses: 1,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_id = make_key(&env, &client, &admin, policy);
@@ -193,6 +200,7 @@ fn test_max_uses_boundary_at_exact_limit() {
         max_uses: max,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_id = make_key(&env, &client, &admin, policy);
@@ -345,6 +353,7 @@ fn test_allowed_ops_filters_disallowed_operation() {
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: ops,
     };
     let key_id = make_key(&env, &client, &admin, policy);

@@ -12,6 +12,19 @@ In normal operation, both parties conclude the channel via `cooperative_close`, 
 
 ---
 
+## 1.1 Signatures
+
+Every state change that needs the agreement of both parties is verified on-chain with `env.crypto().ed25519_verify`:
+
+- **Keys.** `open_channel`, `open_channel_with_timeout` and `open_multi_hop` take the patient's and the provider's Ed25519 public keys (`patient_key`, `provider_key`) and store them on the channel.
+- **One canonical message.** `signing_message(channel_id, op, value, nonce)` returns the bytes both parties sign: `"RetinaX-StateChannel-v1" || op || network_id || contract_address (XDR) || channel_id || value || nonce`, all integers big-endian. `op` is `1` (cooperative close, `value` = final balance), `2` (rebalance, `value` = new capacity) or `3` (dispute state, `value` = balance). Binding the network, contract and channel stops a signature being replayed elsewhere.
+- **`cooperative_close(channel_id, balance, nonce, patient_sig, provider_sig)`** needs valid signatures from **both** keys over `op = 1` and a `nonce` greater than the channel's current nonce (otherwise `InvalidNonce`).
+- **`rebalance(channel_id, new_capacity, patient_sig, provider_sig)`** needs both signatures over `op = 2` with `nonce = channel nonce + 1`; the channel nonce is then incremented, so the same signatures cannot be used twice.
+- **`submit_fraud_proof(channel_id, nonce, balance, signature)`** needs a signature over `op = 3` by the party that started the unilateral close (the closer): a newer state the closer signed proves the closing state was stale. Nonces must still be strictly greater than the channel's.
+- An invalid signature makes the call fail (the host traps), so it cannot change state.
+
+Both public keys are chosen by whoever opens the channel, so the provider should check its own key is the one registered before relying on the channel.
+
 ## 2. Dispute Window & Protocol Lifecycle
 
 ```
@@ -43,7 +56,7 @@ In normal operation, both parties conclude the channel via `cooperative_close`, 
 - The dispute window defines the duration during which the non-closing counterparty can defend against a stale state submission.
 - **Configurability**:
   - Global default: `86,400` seconds (1 day), configurable by admin via `set_dispute_window(admin, window_secs)`.
-  - Per-channel override: Channels opened via `open_channel_with_timeout(patient, provider, capacity, dispute_window)` store a custom dispute window.
+  - Per-channel override: Channels opened via `open_channel_with_timeout(patient, provider, capacity, dispute_window, patient_key, provider_key)` store a custom dispute window.
 - During the dispute window, any invocation of `settle` is rejected with `CommonError::ChallengePeriodActive`.
 
 ### What Does a Fraud Proof Do During the Window?

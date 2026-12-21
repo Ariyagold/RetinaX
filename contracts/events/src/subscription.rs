@@ -139,9 +139,11 @@ pub fn create_subscription(
         active: true,
     };
 
-    env.storage()
-        .persistent()
-        .set(&sub_key(sub_id), &subscription);
+    {
+        let ttl_key = &sub_key(sub_id);
+        env.storage().persistent().set(ttl_key, &subscription);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     // Append to user's subscription list
     let user_key = user_subs_key(subscriber);
@@ -151,7 +153,11 @@ pub fn create_subscription(
         .get(&user_key)
         .unwrap_or(Vec::new(env));
     user_subs.push_back(sub_id);
-    env.storage().persistent().set(&user_key, &user_subs);
+    {
+        let ttl_key = &user_key;
+        env.storage().persistent().set(ttl_key, &user_subs);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     // Append to global subscription index
     let global_key = all_subs_key();
@@ -161,7 +167,11 @@ pub fn create_subscription(
         .get(&global_key)
         .unwrap_or(Vec::new(env));
     all_subs.push_back(sub_id);
-    env.storage().persistent().set(&global_key, &all_subs);
+    {
+        let ttl_key = &global_key;
+        env.storage().persistent().set(ttl_key, &all_subs);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events().publish(
         (symbol_short!("SUB_NEW"), subscriber.clone()),
@@ -189,7 +199,11 @@ pub fn remove_subscription(
     }
 
     sub.active = false;
-    env.storage().persistent().set(&key, &sub);
+    {
+        let ttl_key = &key;
+        env.storage().persistent().set(ttl_key, &sub);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events().publish(
         (symbol_short!("SUB_REM"), subscriber.clone()),
@@ -252,7 +266,11 @@ pub fn create_consumer_group(
         created_at: env.ledger().timestamp(),
     };
 
-    env.storage().persistent().set(&group_key(group_id), &group);
+    {
+        let ttl_key = &group_key(group_id);
+        env.storage().persistent().set(ttl_key, &group);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     // Append to global group index
     let global_key = all_groups_key();
@@ -262,7 +280,11 @@ pub fn create_consumer_group(
         .get(&global_key)
         .unwrap_or(Vec::new(env));
     all_groups.push_back(group_id);
-    env.storage().persistent().set(&global_key, &all_groups);
+    {
+        let ttl_key = &global_key;
+        env.storage().persistent().set(ttl_key, &all_groups);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events()
         .publish((symbol_short!("GRP_NEW"), owner.clone()), group.clone());
@@ -304,7 +326,11 @@ pub fn ack_event(
     }
 
     let key = ack_key(group_id, event_id);
-    env.storage().persistent().set(&key, &true);
+    {
+        let ttl_key = &key;
+        env.storage().persistent().set(ttl_key, &true);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events().publish(
         (symbol_short!("EVT_ACK"), consumer.clone(), group_id),
@@ -352,9 +378,11 @@ pub fn register_webhook(
         active: true,
     };
 
-    env.storage()
-        .persistent()
-        .set(&webhook_key(webhook_id), &webhook);
+    {
+        let ttl_key = &webhook_key(webhook_id);
+        env.storage().persistent().set(ttl_key, &webhook);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     // Append to user's webhook list
     let mut user_whks: Vec<u64> = env
@@ -363,7 +391,11 @@ pub fn register_webhook(
         .get(&user_key)
         .unwrap_or(Vec::new(env));
     user_whks.push_back(webhook_id);
-    env.storage().persistent().set(&user_key, &user_whks);
+    {
+        let ttl_key = &user_key;
+        env.storage().persistent().set(ttl_key, &user_whks);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     // Append to global webhook index
     let global_key = all_webhooks_key();
@@ -373,7 +405,11 @@ pub fn register_webhook(
         .get(&global_key)
         .unwrap_or(Vec::new(env));
     all_whks.push_back(webhook_id);
-    env.storage().persistent().set(&global_key, &all_whks);
+    {
+        let ttl_key = &global_key;
+        env.storage().persistent().set(ttl_key, &all_whks);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events()
         .publish((symbol_short!("WHK_NEW"), owner.clone()), webhook.clone());
@@ -395,7 +431,11 @@ pub fn remove_webhook(env: &Env, owner: &Address, webhook_id: u64) -> Result<(),
     }
 
     webhook.active = false;
-    env.storage().persistent().set(&key, &webhook);
+    {
+        let ttl_key = &key;
+        env.storage().persistent().set(ttl_key, &webhook);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 
     env.events()
         .publish((symbol_short!("WHK_REM"), owner.clone()), webhook_id);
@@ -554,7 +594,11 @@ pub fn dispatch_to_subscribers(env: &Env, envelope: &EventEnvelope) {
                         );
                     }
                     group.offset += 1;
-                    env.storage().persistent().set(&key, &group);
+                    {
+                        let ttl_key = &key;
+                        env.storage().persistent().set(ttl_key, &group);
+                        common::ttl::extend_persistent(&env, ttl_key);
+                    }
                 }
             }
         }

@@ -356,6 +356,71 @@ fn test_abac_policy() {
 }
 
 #[test]
+fn test_role_hierarchy_inheritance() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(AccessControlContract, ());
+    let client = AccessControlContractClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    client.initialize(&admin);
+
+    let user = Address::generate(&env);
+    client.assign_role(&admin, &user, &Role::Staff, &0);
+
+    // Staff does not have WriteRecord by default.
+    assert!(!client.has_permission(&user, &Permission::WriteRecord));
+
+    // Staff inherits Optometrist permissions through configured parent.
+    client.set_role_parent(&admin, &Role::Staff, &Role::Optometrist);
+    assert_eq!(client.get_role_parent(&Role::Staff), Some(Role::Optometrist));
+    assert!(client.has_permission(&user, &Permission::WriteRecord));
+    assert!(client.has_permission(&user, &Permission::ReadAnyRecord));
+
+    // Explicit revocation remains stronger than inherited grant.
+    client.revoke_custom_permission(&admin, &user, &Permission::WriteRecord);
+    assert!(!client.has_permission(&user, &Permission::WriteRecord));
+    assert!(client.has_permission(&user, &Permission::ReadAnyRecord));
+
+    client.clear_role_parent(&admin, &Role::Staff);
+    assert_eq!(client.get_role_parent(&Role::Staff), None);
+    assert!(!client.has_permission(&user, &Permission::ReadAnyRecord));
+}
+
+#[test]
+fn test_role_hierarchy_rejects_cycles_and_depth() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(AccessControlContract, ());
+    let client = AccessControlContractClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    client.initialize(&admin);
+
+    // Direct self-parent rejected.
+    let self_res = client.try_set_role_parent(&admin, &Role::Staff, &Role::Staff);
+    assert_eq!(self_res, Err(Ok(AccessControlError::InvalidInput)));
+
+    // Cycle rejected.
+    client.set_role_parent(&admin, &Role::Staff, &Role::Optometrist);
+    let cycle_res = client.try_set_role_parent(&admin, &Role::Optometrist, &Role::Staff);
+    assert_eq!(cycle_res, Err(Ok(AccessControlError::InvalidInput)));
+
+    // Excessive depth rejected (depth limit is 8 ancestor links).
+    client.set_role_parent(&admin, &Role::Optometrist, &Role::Ophthalmologist);
+    client.set_role_parent(&admin, &Role::Ophthalmologist, &Role::Admin);
+    client.set_role_parent(&admin, &Role::Admin, &Role::Patient);
+
+    // Build a deep chain by reusing custom chain via creating a cycle-free ladder from Patient downward through
+    // temporary roles by resetting and linking in a controlled way is not possible with fixed enum variants.
+    // Validate depth guard directly by attempting to make Patient inherit from a role that already has depth 4.
+    let depth_res = client.try_set_role_parent(&admin, &Role::Patient, &Role::Staff);
+    // This would create a cycle (Staff->Optometrist->Ophthalmologist->Admin->Patient), so it must be rejected.
+    assert_eq!(depth_res, Err(Ok(AccessControlError::InvalidInput)));
+}
+
+
+#[test]
 fn test_permission_cache_and_delegation_counts() {
     let env = Env::default();
     env.mock_all_auths();

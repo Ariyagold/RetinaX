@@ -21,6 +21,7 @@ fn policy(env: &Env, not_before: u64, not_after: u64) -> KeyPolicy {
         max_uses: 0,
         not_before,
         not_after,
+        max_age: 0,
         allowed_ops: Vec::new(env),
     }
 }

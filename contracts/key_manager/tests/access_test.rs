@@ -34,6 +34,7 @@ fn test_unauthenticated_admin_calls() {
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_bytes = BytesN::from_array(&env, &[0u8; 32]);
@@ -56,6 +57,7 @@ fn test_unauthenticated_owner_level_calls() {
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_bytes = BytesN::from_array(&env, &[1u8; 32]);

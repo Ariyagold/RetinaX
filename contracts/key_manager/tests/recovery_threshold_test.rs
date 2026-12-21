@@ -57,6 +57,7 @@ fn create_owner_key(
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(env),
     };
     let key_bytes = BytesN::from_array(env, &[15u8; 32]);

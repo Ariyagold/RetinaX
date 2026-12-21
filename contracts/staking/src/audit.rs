@@ -66,10 +66,16 @@ impl AuditManager {
         let entry_hash = hash_leaf(&buf);
 
         // Update state
-        env.storage()
-            .persistent()
-            .set(&AUDIT_LATEST_HASH, &entry_hash);
-        env.storage().persistent().set(&AUDIT_SEQUENCE, &sequence);
+        {
+            let ttl_key = &AUDIT_LATEST_HASH;
+            env.storage().persistent().set(ttl_key, &entry_hash);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
+        {
+            let ttl_key = &AUDIT_SEQUENCE;
+            env.storage().persistent().set(ttl_key, &sequence);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         // Emit event
         let event_data = AuditLogEvent {

@@ -309,7 +309,11 @@ impl AiIntegrationContract {
             registered_at: env.ledger().timestamp(),
         };
 
-        env.storage().persistent().set(&key, &provider);
+        {
+            let ttl_key = &key;
+            env.storage().persistent().set(ttl_key, &provider);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         env.events()
             .publish((EVT_PROVIDER_REG, provider_id), provider.clone());
         Ok(())
@@ -332,7 +336,11 @@ impl AiIntegrationContract {
             .ok_or(AiIntegrationError::ProviderNotFound)?;
 
         provider.status = status;
-        env.storage().persistent().set(&key, &provider);
+        {
+            let ttl_key = &key;
+            env.storage().persistent().set(ttl_key, &provider);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         env.events()
             .publish((EVT_PROVIDER_STATUS, provider_id), provider.clone());
 
@@ -416,7 +424,11 @@ impl AiIntegrationContract {
             .ok_or(AiIntegrationError::ProviderNotFound)?;
 
         provider.model_version = model_version;
-        env.storage().persistent().set(&key, &provider);
+        {
+            let ttl_key = &key;
+            env.storage().persistent().set(ttl_key, &provider);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         env.events()
             .publish((EVT_MODEL_VERSION, provider_id), model_version);
         Ok(())
@@ -491,8 +503,16 @@ impl AiIntegrationContract {
 
         request.status = next_status.clone();
 
-        env.storage().persistent().set(&result_key, &result);
-        env.storage().persistent().set(&request_key, &request);
+        {
+            let ttl_key = &result_key;
+            env.storage().persistent().set(ttl_key, &result);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
+        {
+            let ttl_key = &request_key;
+            env.storage().persistent().set(ttl_key, &request);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         if next_status == RequestStatus::Flagged {
             let mut flagged: Vec<u64> = env
@@ -501,7 +521,11 @@ impl AiIntegrationContract {
                 .get(&FLAGGED_KEY)
                 .unwrap_or(Vec::new(&env));
             flagged.push_back(request_id);
-            env.storage().persistent().set(&FLAGGED_KEY, &flagged);
+            {
+                let ttl_key = &FLAGGED_KEY;
+                env.storage().persistent().set(ttl_key, &flagged);
+                common::ttl::extend_persistent(&env, ttl_key);
+            }
         }
         env.events()
             .publish((EVT_RESULT_STORED, request_id), result.clone());
@@ -555,13 +579,14 @@ impl AiIntegrationContract {
                 .get::<_, Reputation>(&key)
                 .map(|old| (decayed_score(&old, now) + sample) / 2)
                 .unwrap_or(sample);
-            env.storage().persistent().set(
-                &key,
-                &Reputation {
+            {
+                let ttl_key = &key;
+                env.storage().persistent().set(ttl_key, &Reputation {
                     score,
                     updated_at: now,
-                },
-            );
+                });
+                common::ttl::extend_persistent(&env, ttl_key);
+            }
         }
 
         result.verification_state = if accepted {
@@ -575,10 +600,18 @@ impl AiIntegrationContract {
 
         if !accepted {
             request.status = RequestStatus::Rejected;
-            env.storage().persistent().set(&request_key, &request);
+            {
+                let ttl_key = &request_key;
+                env.storage().persistent().set(ttl_key, &request);
+                common::ttl::extend_persistent(&env, ttl_key);
+            }
         }
 
-        env.storage().persistent().set(&result_key, &result);
+        {
+            let ttl_key = &result_key;
+            env.storage().persistent().set(ttl_key, &result);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         env.events()
             .publish((EVT_RESULT_VERIFIED, request_id, accepted), result.clone());
         Ok(())
@@ -697,7 +730,11 @@ impl AiIntegrationContract {
         };
 
         let key = (REQUEST_KEY, counter);
-        env.storage().persistent().set(&key, &request);
+        {
+            let ttl_key = &key;
+            env.storage().persistent().set(ttl_key, &request);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         env.events().publish(
             (EVT_REQUEST_SUBMITTED, counter, provider_id),
             request.clone(),

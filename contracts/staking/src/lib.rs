@@ -337,7 +337,11 @@ impl StakingContract {
             .get(&user_stake_key)
             .unwrap_or(0i128);
         let new_stake = prev_stake.saturating_add(amount);
-        env.storage().persistent().set(&user_stake_key, &new_stake);
+        {
+            let ttl_key = &user_stake_key;
+            env.storage().persistent().set(ttl_key, &new_stake);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         let prev_total: i128 = env.storage().instance().get(&TOTAL_STAKED).unwrap_or(0);
         let new_total = prev_total.saturating_add(amount);
@@ -358,7 +362,11 @@ impl StakingContract {
         let since_key = (USER_SINCE, staker.clone());
         if !env.storage().persistent().has(&since_key) {
             let now = env.ledger().timestamp();
-            env.storage().persistent().set(&since_key, &now);
+            {
+                let ttl_key = &since_key;
+                env.storage().persistent().set(ttl_key, &now);
+                common::ttl::extend_persistent(&env, ttl_key);
+            }
         }
 
         events::publish_staked(&env, staker, amount, new_total);
@@ -416,7 +424,11 @@ impl StakingContract {
             .get(&user_stake_key)
             .unwrap_or(0i128);
         let new_stake = prev_stake.saturating_add(amount);
-        env.storage().persistent().set(&user_stake_key, &new_stake);
+        {
+            let ttl_key = &user_stake_key;
+            env.storage().persistent().set(ttl_key, &new_stake);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         let prev_total: i128 = env.storage().instance().get(&TOTAL_STAKED).unwrap_or(0);
         let new_total = prev_total.saturating_add(amount);
@@ -445,7 +457,11 @@ impl StakingContract {
         let since_key = (USER_SINCE, staker.clone());
         if !env.storage().persistent().has(&since_key) {
             let now = env.ledger().timestamp();
-            env.storage().persistent().set(&since_key, &now);
+            {
+                let ttl_key = &since_key;
+                env.storage().persistent().set(ttl_key, &now);
+                common::ttl::extend_persistent(&env, ttl_key);
+            }
         }
 
         events::publish_staked(&env, staker.clone(), amount, new_total);
@@ -492,7 +508,11 @@ impl StakingContract {
 
         // 3. Reduce staked balance and global total.
         let new_stake = prev_stake.saturating_sub(amount);
-        env.storage().persistent().set(&user_stake_key, &new_stake);
+        {
+            let ttl_key = &user_stake_key;
+            env.storage().persistent().set(ttl_key, &new_stake);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         // Fully exiting ends continuous staking, so the loyalty clock resets.
         // Partial unstakes keep the original first-stake timestamp.
@@ -615,7 +635,11 @@ impl StakingContract {
         let commission = Self::take_delegation_commission(&env, &staker, earned);
         let net = earned.saturating_sub(commission);
 
-        env.storage().persistent().set(&earned_key, &0i128);
+        {
+            let ttl_key = &earned_key;
+            env.storage().persistent().set(ttl_key, &0i128);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         // 3. Transfer reward tokens to the staker.
         let reward_token: Address = env
@@ -1186,9 +1210,11 @@ impl StakingContract {
         let delegated_loss = slash_amount.saturating_mul(delegated) / effective;
         let own_loss = slash_amount.saturating_sub(delegated_loss);
         let new_validator_stake = current_stake.saturating_sub(own_loss);
-        env.storage()
-            .persistent()
-            .set(&user_stake_key, &new_validator_stake);
+        {
+            let ttl_key = &user_stake_key;
+            env.storage().persistent().set(ttl_key, &new_validator_stake);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         if delegated > 0 {
             Self::apply_delegation_slash(&env, &validator, delegated, delegated_loss);
         }
@@ -1213,9 +1239,11 @@ impl StakingContract {
             amount: slash_amount,
             timestamp: env.ledger().timestamp(),
         };
-        env.storage()
-            .persistent()
-            .set(&(SLASH_REC, slash_id), &slash_record);
+        {
+            let ttl_key = &(SLASH_REC, slash_id);
+            env.storage().persistent().set(ttl_key, &slash_record);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         events::publish_slashed(
             &env,
@@ -1296,7 +1324,11 @@ impl StakingContract {
             resolved_at: 0,
         };
         env.storage().instance().set(&EVIDENCE_CTR, &id);
-        env.storage().persistent().set(&(EVIDENCE, id), &evidence);
+        {
+            let ttl_key = &(EVIDENCE, id);
+            env.storage().persistent().set(ttl_key, &evidence);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         events::publish_evidence_submitted(&env, id, reporter, evidence.requested_amount, bond);
         Ok(id)
     }
@@ -1335,7 +1367,11 @@ impl StakingContract {
         evidence.status = EvidenceStatus::Confirmed;
         evidence.slash_id = slash_id;
         evidence.resolved_at = env.ledger().timestamp();
-        env.storage().persistent().set(&(EVIDENCE, evidence_id), &evidence);
+        {
+            let ttl_key = &(EVIDENCE, evidence_id);
+            env.storage().persistent().set(ttl_key, &evidence);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         let stake_token: Address = env.storage().instance().get(&STAKE_TOKEN).unwrap();
         token::Client::new(&env, &stake_token).transfer(
@@ -1370,7 +1406,11 @@ impl StakingContract {
 
         evidence.status = EvidenceStatus::Rejected;
         evidence.resolved_at = env.ledger().timestamp();
-        env.storage().persistent().set(&(EVIDENCE, evidence_id), &evidence);
+        {
+            let ttl_key = &(EVIDENCE, evidence_id);
+            env.storage().persistent().set(ttl_key, &evidence);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         let stake_token: Address = env.storage().instance().get(&STAKE_TOKEN).unwrap();
         let admin: Address = env.storage().instance().get(&ADMIN).unwrap();
@@ -1450,10 +1490,16 @@ impl StakingContract {
             filed_at: env.ledger().timestamp(),
             resolved_at: 0,
         };
-        env.storage()
-            .persistent()
-            .set(&(APPEAL, appeal_id), &appeal);
-        env.storage().persistent().set(&pending_key, &true);
+        {
+            let ttl_key = &(APPEAL, appeal_id);
+            env.storage().persistent().set(ttl_key, &appeal);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
+        {
+            let ttl_key = &pending_key;
+            env.storage().persistent().set(ttl_key, &true);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         events::publish_appeal_filed(
             &env,
@@ -1523,9 +1569,11 @@ impl StakingContract {
             // Restore stake: credit the validator and bump the global total.
             let user_stake_key = (USER_STAKE, appeal.validator.clone());
             let current: i128 = env.storage().persistent().get(&user_stake_key).unwrap_or(0);
-            env.storage()
-                .persistent()
-                .set(&user_stake_key, &current.saturating_add(approved_amount));
+            {
+                let ttl_key = &user_stake_key;
+                env.storage().persistent().set(ttl_key, &current.saturating_add(approved_amount));
+                common::ttl::extend_persistent(&env, ttl_key);
+            }
 
             let prev_total: i128 = env.storage().instance().get(&TOTAL_STAKED).unwrap_or(0);
             env.storage()
@@ -1537,9 +1585,11 @@ impl StakingContract {
         }
         appeal.resolved_at = env.ledger().timestamp();
 
-        env.storage()
-            .persistent()
-            .set(&(APPEAL, appeal_id), &appeal);
+        {
+            let ttl_key = &(APPEAL, appeal_id);
+            env.storage().persistent().set(ttl_key, &appeal);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         // Clear the one-pending-appeal lock so future slashes can be appealed.
         env.storage()
             .persistent()
@@ -1772,12 +1822,16 @@ impl StakingContract {
 
         let new_earned = rewards::earned(staked, current_rpt, user_rpt_paid, user_earned);
 
-        env.storage()
-            .persistent()
-            .set(&(USER_EARNED, user.clone()), &new_earned);
-        env.storage()
-            .persistent()
-            .set(&(USER_RPT_PAID, user.clone()), &current_rpt);
+        {
+            let ttl_key = &(USER_EARNED, user.clone());
+            env.storage().persistent().set(ttl_key, &new_earned);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
+        {
+            let ttl_key = &(USER_RPT_PAID, user.clone());
+            env.storage().persistent().set(ttl_key, &current_rpt);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
     }
 
     // ===== Delegated staking =====

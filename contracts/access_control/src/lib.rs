@@ -8,6 +8,9 @@ pub mod whitelist;
 #[cfg(test)]
 mod test;
 
+#[cfg(test)]
+mod test_upgrade;
+
 pub use admin::*;
 pub use permissions::*;
 pub use types::*;
@@ -37,6 +40,20 @@ impl AccessControlContract {
     /// * `AccessControlError::AlreadyInitialized` - If the contract has already been initialized.
     pub fn initialize(env: Env, admin: Address) -> Result<(), AccessControlError> {
         admin::initialize(&env, &admin)
+    }
+
+    /// Replaces this contract's Wasm with an already-uploaded build, keeping
+    /// storage. Admin only; in production the admin is the timelock.
+    ///
+    /// # Errors
+    /// * `AccessControlError::Unauthorized` - If `caller` is not the administrator.
+    pub fn upgrade(
+        env: Env,
+        caller: Address,
+        new_wasm_hash: soroban_sdk::BytesN<32>,
+    ) -> Result<(), AccessControlError> {
+        common::upgrade::upgrade_contract(&env, &caller, new_wasm_hash)
+            .map_err(|_| AccessControlError::Unauthorized)
     }
 
     /// Returns the currently active administrator address.
@@ -252,6 +269,30 @@ impl AccessControlContract {
     /// * `user` - The address of the user to query.
     pub fn get_role(env: Env, user: Address) -> Role {
         permissions::get_role(&env, &user)
+    }
+
+    /// Sets a parent role for inheritance (admin only).
+    pub fn set_role_parent(
+        env: Env,
+        caller: Address,
+        role: Role,
+        parent: Role,
+    ) -> Result<(), AccessControlError> {
+        permissions::set_role_parent(&env, &caller, role, parent)
+    }
+
+    /// Clears a configured role parent (admin only).
+    pub fn clear_role_parent(
+        env: Env,
+        caller: Address,
+        role: Role,
+    ) -> Result<(), AccessControlError> {
+        permissions::clear_role_parent(&env, &caller, role)
+    }
+
+    /// Returns the configured parent role for a role.
+    pub fn get_role_parent(env: Env, role: Role) -> Option<Role> {
+        permissions::get_role_parent(&env, &role)
     }
 
     /// Checks if a user holds a permission through roles, custom grants, groups, or admin authority.
