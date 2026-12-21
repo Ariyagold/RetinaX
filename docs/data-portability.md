@@ -88,3 +88,10 @@ the subject of the grant.
   form this export reads.
 - The export reads the grantee list, not an index of every grant. Grants that
   were revoked and removed from storage do not appear.
+
+## Eye-health passport (traveller bundle)
+
+For the travel use case ("broken glasses abroad"), use a minimal off-chain passport bundle rather than the full clinical export. The passport contains only prescription values, issuer, and a patient-selected validity window, and is verifiable by a phone with no wallet.
+
+- Design: `docs/vision-health-passport.md`
+- Demo (issue/check/expiry): `python3 scripts/passport_demo.py`

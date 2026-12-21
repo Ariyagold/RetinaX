@@ -2,16 +2,11 @@
 
 ### Features
 
-* **tooling:** `scripts/sandbox.sh` goes from a clean checkout to a readable record in one command: it starts a local network, deploys the core stack, creates fictional demo providers, patients and records, and reads one back. `scripts/deploy.sh` now uses the `stellar` CLI when installed (`RETINAX_CLI`) and the identity in `RETINAX_SOURCE`, and builds only the stack contracts ([#644](https://github.com/RetinaX-Org/RetinaX/issues/644)).
-* **tooling:** `docs/error-codes.md` is generated from every `#[contracterror]` enum by `scripts/error_codes.py`. `decode <contract> <code>` explains an `Error(Contract, #N)`, and CI fails when the file is out of date or an enum reuses a code ([#645](https://github.com/RetinaX-Org/RetinaX/issues/645)).
-* **tooling:** `contracts/storage_layout.json` records the layout of every `#[contracttype]`. `scripts/check_storage_layout.py` fails CI when a stored struct or enum changes without a recorded migration; see `docs/runbook/upgrades.md` ([#646](https://github.com/RetinaX-Org/RetinaX/issues/646)).
-* **treasury, vault, key_manager:** emergency pause via `common::pausable`: admin-only `pause` / `unpause` / `is_paused`; guarded calls fail with `Paused` (treasury `24`, vault `16`, key_manager `16`). Reads, treasury stream `claim`, vault `withdraw` and `touch_activity`, and key_manager `revoke_key` and `cancel_recovery` stay open. Commands are in `docs/runbook/incident-response.md` ([#598](https://github.com/RetinaX-Org/RetinaX/issues/598)).
-* **fhir:** map FHIR R4 AllergyIntolerance with `validate_allergy_intolerance`: required `patient`, invariants `ait-1`/`ait-2`, SNOMED CT or RxNorm substance codes, SNOMED CT reaction manifestations, and no free text (notes as hashes only) ([#609](https://github.com/RetinaX-Org/RetinaX/issues/609)).
-* **timelock:** queued transactions expire `grace_period` seconds after `execute_after` (default 14 days, `set_grace_period` / `get_grace_period`, `get_expiry`). `execute_tx` returns `Expired` after that, prioritized or not, and anyone can remove an expired transaction with `expire_tx` (`TX_EXPD`) ([#606](https://github.com/RetinaX-Org/RetinaX/issues/606)).
-* **vision_records:** optional second-provider approval for long emergency grants: `set_emergency_approval_threshold`, `approve_emergency_access`, and `EmergencyStatus::PendingApproval`; grants at or below the threshold stay immediate, and the rule is off by default ([#615](https://github.com/RetinaX-Org/RetinaX/issues/615)).
-* **fhir, offchain-server:** serve a static FHIR R4 CapabilityStatement at `GET /metadata` listing Patient, Observation, DiagnosticReport and MedicationRequest ([#611](https://github.com/RetinaX-Org/RetinaX/issues/611)).
-* **emr_bridge, metering, ai_integration, audit:** add paginated views `list_providers_page`, `get_patient_exchanges_page`, `list_tenants_page`, `get_flagged_requests_page` and `get_entries_page` (`start`, `limit`, at most 100 per page); the unbounded views stay for one release and are tested with 1,000 items ([#608](https://github.com/RetinaX-Org/RetinaX/issues/608)).
-* **identity:** `execute_recovery` moves DID control to the recovered account, removes verification keys registered by the lost account and emits `ID_DCTRL`; the old account can no longer update the DID ([#599](https://github.com/RetinaX-Org/RetinaX/issues/599)).
+* **access_control:** add admin-managed role hierarchy with inherited base permissions, cycle/depth rejection, and explicit-revoke precedence.
+* **monitoring:** make `health_check.sh` require `CONTRACT_ID` and fail when RPC/contract `is_initialized` check fails.
+* **docs:** add vision-health passport minimal bundle spec and runnable issue/check/expiry demo.
+* **docs:** add privacy-preserving glasses donation matching design and synthetic-data prototype.
+
 * **ai_integration:** require clinician sign-off via access_control before analysis results are final (#619).
 * **analytics:** enforce admin-configured minimum cohort size on metric and trend views (#620).
 * **ai_integration:** add time-decayed provider reputation (#464).
