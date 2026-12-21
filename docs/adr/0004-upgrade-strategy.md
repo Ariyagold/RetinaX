@@ -1,6 +1,6 @@
 # ADR-0004: Smart Contract Upgrade Strategy
 
-- **Status**: Accepted
+- **Status**: Accepted (amended 2026-12-20, #597)
 - **Date**: 2026-02-23
 
 ## Context
@@ -29,6 +29,16 @@ Soroban contracts are immutable once deployed. At the same time, RetinaX:
   - Prefer leaving historical data in-place and:
     - Indexing both old and new contract instances off-chain.
     - Migrating only necessary state (e.g., active access grants) using explicit migration scripts.
+
+## Amendment: shared governed in-place upgrade (#597)
+
+Soroban does support replacing a contract's Wasm in place (`update_current_contract_wasm`), and `clinical_records` already used it. Fixing a bug elsewhere by deploying a new contract and moving state is costly, so the suite now shares one entry point:
+
+- `common::upgrade::upgrade_contract(env, caller, new_wasm_hash)` requires the stored instance `ADMIN` to authorize, replaces the Wasm with an already-uploaded build, keeps all storage and publishes an `UPGRADE` event with the admin and the new hash.
+- `vision_records` and `access_control` expose it as `upgrade(caller, new_wasm_hash)`. Other contracts can adopt it the same way.
+- In production the admin of an upgradable contract is the **timelock**, so every upgrade is queued, delayed and public before it runs (see `docs/runbook/upgrades.md`). A plain admin key must not be used for production upgrades.
+- Contracts that must stay immutable (for example anything holding finalised audit history that auditors pin to a Wasm hash) do not expose `upgrade`. Upgradable contracts must keep storage layouts backwards compatible or ship a migration (`clinical_records` and `common::migration` show the pattern).
+- Indirection (new deployment, client-side routing) remains the approach for breaking changes.
 
 ## Rationale
 

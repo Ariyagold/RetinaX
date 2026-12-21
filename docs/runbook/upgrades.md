@@ -40,6 +40,15 @@ rustc scripts/simulate_upgrade.rs -o /tmp/simulate_upgrade && /tmp/simulate_upgr
    - `RETINAX_CONTRACT_ID=<id> ./scripts/migrate.sh status --network testnet`
 6. Run smoke/regression tests against migrated state.
 
+### 3.1 In-place upgrade through the timelock
+
+`clinical_records`, `vision_records` and `access_control` expose `upgrade(caller, new_wasm_hash)` (shared helper `common::upgrade`). The `caller` must be the contract admin, which in production is the timelock.
+
+1. Upload the new Wasm and note its hash.
+2. Queue a timelock operation that calls `upgrade(<timelock>, <hash>)` on the target contract.
+3. After the delay, execute it. Storage is kept and an `UPGRADE` event records the admin and hash.
+4. Run the smoke tests in step 6 above. If a schema change is involved, run the migration after the upgrade.
+
 ## 4. Multi-Contract Coordinated Upgrade Sequence
 
 For coupled contracts, use this sequence:

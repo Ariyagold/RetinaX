@@ -51,6 +51,7 @@ fn test_key_manager_unauthorized_access_attempts() {
         max_uses: 10,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_bytes = BytesN::from_array(&env, &[7u8; 32]);

@@ -8,6 +8,9 @@ pub mod whitelist;
 #[cfg(test)]
 mod test;
 
+#[cfg(test)]
+mod test_upgrade;
+
 pub use admin::*;
 pub use permissions::*;
 pub use types::*;
@@ -37,6 +40,20 @@ impl AccessControlContract {
     /// * `AccessControlError::AlreadyInitialized` - If the contract has already been initialized.
     pub fn initialize(env: Env, admin: Address) -> Result<(), AccessControlError> {
         admin::initialize(&env, &admin)
+    }
+
+    /// Replaces this contract's Wasm with an already-uploaded build, keeping
+    /// storage. Admin only; in production the admin is the timelock.
+    ///
+    /// # Errors
+    /// * `AccessControlError::Unauthorized` - If `caller` is not the administrator.
+    pub fn upgrade(
+        env: Env,
+        caller: Address,
+        new_wasm_hash: soroban_sdk::BytesN<32>,
+    ) -> Result<(), AccessControlError> {
+        common::upgrade::upgrade_contract(&env, &caller, new_wasm_hash)
+            .map_err(|_| AccessControlError::Unauthorized)
     }
 
     /// Returns the currently active administrator address.

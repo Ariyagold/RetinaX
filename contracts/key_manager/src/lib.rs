@@ -54,6 +54,7 @@
 //!     max_uses: 1000,
 //!     not_before: 0,
 //!     not_after: 0,
+//!     max_age: 0,
 //!     allowed_ops: vec![symbol_short!("ENC")],
 //! };
 //! let master_key_id = key_manager.create_master_key(
@@ -112,6 +113,10 @@ const AUDIT_SEQ: Symbol = symbol_short!("AUD_SEQ");
 const AUDIT_TAIL: Symbol = symbol_short!("AUD_TAIL");
 /// Storage key prefix for key records
 const KEY: Symbol = symbol_short!("KEY");
+/// Instance flag: `true` makes `use_key` refuse overdue keys instead of only warning.
+const KEY_STRICT: Symbol = symbol_short!("KEY_STRCT");
+/// Persistent index of every key id, so overdue keys can be listed.
+const KEY_LIST: Symbol = symbol_short!("KEY_LIST");
 /// Storage key prefix for key versions
 const KEY_VER: Symbol = symbol_short!("KEY_VER");
 /// Storage key prefix for recovery requests
@@ -170,6 +175,10 @@ pub struct KeyPolicy {
     pub not_before: u64,
     /// UNIX timestamp after which the key expires (0 = no upper bound).
     pub not_after: u64,
+    /// Maximum age in seconds a key may reach since it was created or last
+    /// rotated (0 = no limit). An older key is overdue: it is reported by
+    /// `get_overdue_keys`, and `use_key` warns or, in strict mode, refuses it.
+    pub max_age: u64,
     /// Whitelist of permitted operation symbols (empty allows all operations).
     pub allowed_ops: Vec<Symbol>,
 }
@@ -301,6 +310,8 @@ pub enum ContractError {
     CooldownNotExpired = 14,
     /// Operation failed because the key has been permanently revoked.
     KeyRevoked = 15,
+    /// The key is older than its policy `max_age` and the contract is in strict mode.
+    KeyOverdue = 16,
     /// The contract is paused; key creation, use, rotation and recovery are disabled.
     Paused = 16,
 }
@@ -394,6 +405,49 @@ impl KeyManagerContract {
         Self::require_admin(&env, &caller)?;
         env.storage().instance().set(&IDENTITY, &identity_contract);
         Ok(())
+    }
+
+    /// Choose how overdue keys are treated (admin only): `strict = false`
+    /// (the default) lets `use_key` succeed but publishes a `KEY_OVRD` event;
+    /// `strict = true` makes `use_key` fail with [`ContractError::KeyOverdue`].
+    pub fn set_key_age_strict(
+        env: Env,
+        caller: Address,
+        strict: bool,
+    ) -> Result<(), ContractError> {
+        Self::require_admin(&env, &caller)?;
+        env.storage().instance().set(&KEY_STRICT, &strict);
+        Ok(())
+    }
+
+    /// Whether overdue keys are refused (`true`) or only reported (`false`).
+    pub fn is_key_age_strict(env: Env) -> bool {
+        Self::key_age_strict(&env)
+    }
+
+    /// Ids of overdue active keys among the `limit` (at most 100) keys starting
+    /// at index `start` of the key index. Page through with `start`.
+    pub fn get_overdue_keys(env: Env, start: u32, limit: u32) -> Vec<BytesN<32>> {
+        let list: Vec<BytesN<32>> = env
+            .storage()
+            .persistent()
+            .get(&KEY_LIST)
+            .unwrap_or(Vec::new(&env));
+        let now = env.ledger().timestamp();
+        let end = start.saturating_add(limit.min(100)).min(list.len());
+        let mut out = Vec::new(&env);
+        let mut i = start;
+        while i < end {
+            if let Some(id) = list.get(i) {
+                if let Ok(record) = Self::load_key_record(&env, &id) {
+                    if record.status == KeyStatus::Active && Self::is_overdue(&record, now) {
+                        out.push_back(id);
+                    }
+                }
+            }
+            i += 1;
+        }
+        out
     }
 
     /// Create a new master key (admin only).
@@ -588,6 +642,15 @@ impl KeyManagerContract {
         Self::require_owner_or_admin(&env, &caller, &record.owner)?;
         Self::ensure_active(&record)?;
         Self::enforce_policy(&record, &operation, env.ledger().timestamp())?;
+        if Self::is_overdue(&record, env.ledger().timestamp()) {
+            if Self::key_age_strict(&env) {
+                return Err(ContractError::KeyOverdue);
+            }
+            env.events().publish(
+                (symbol_short!("KEY_OVRD"), key_id.clone()),
+                (record.last_rotated, record.policy.max_age),
+            );
+        }
 
         record.uses = record.uses.saturating_add(1);
         Self::store_key_record(&env, &record);
@@ -820,7 +883,11 @@ impl KeyManagerContract {
             initiated_at: now,
             execute_after: now.saturating_add(RECOVERY_COOLDOWN),
         };
-        env.storage().persistent().set(&key, &request);
+        {
+            let ttl_key = &key;
+            env.storage().persistent().set(ttl_key, &request);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         let details = Self::hash_recovery_details(&env, &request, threshold);
         Self::audit(
@@ -875,7 +942,11 @@ impl KeyManagerContract {
             return Err(ContractError::AlreadyApproved);
         }
         request.approvals.push_back(guardian.clone());
-        env.storage().persistent().set(&key, &request);
+        {
+            let ttl_key = &key;
+            env.storage().persistent().set(ttl_key, &request);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         let details = Self::hash_recovery_details(&env, &request, threshold);
         Self::audit(
@@ -1120,6 +1191,16 @@ impl KeyManagerContract {
         Ok(())
     }
 
+    fn key_age_strict(env: &Env) -> bool {
+        env.storage().instance().get(&KEY_STRICT).unwrap_or(false)
+    }
+
+    /// A key is overdue once `now` is past `last_rotated + max_age`.
+    fn is_overdue(record: &KeyRecord, now: u64) -> bool {
+        record.policy.max_age > 0
+            && now > record.last_rotated.saturating_add(record.policy.max_age)
+    }
+
     fn validate_policy(policy: &KeyPolicy) -> Result<(), ContractError> {
         if policy.not_after > 0 && policy.not_before > 0 && policy.not_after <= policy.not_before {
             return Err(ContractError::InvalidPolicy);
@@ -1190,9 +1271,21 @@ impl KeyManagerContract {
     }
 
     fn store_key_record(env: &Env, record: &KeyRecord) {
-        env.storage()
-            .persistent()
-            .set(&(KEY, record.id.clone()), record);
+        if !env.storage().persistent().has(&(KEY, record.id.clone())) {
+            let mut list: Vec<BytesN<32>> = env
+                .storage()
+                .persistent()
+                .get(&KEY_LIST)
+                .unwrap_or(Vec::new(env));
+            list.push_back(record.id.clone());
+            env.storage().persistent().set(&KEY_LIST, &list);
+            common::ttl::extend_persistent(env, &KEY_LIST);
+        }
+        {
+            let ttl_key = &(KEY, record.id.clone());
+            env.storage().persistent().set(ttl_key, record);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
     }
 
     fn store_key_version(
@@ -1207,9 +1300,11 @@ impl KeyManagerContract {
             key_bytes,
             created_at,
         };
-        env.storage()
-            .persistent()
-            .set(&(KEY_VER, key_id.clone(), version), &version_record);
+        {
+            let ttl_key = &(KEY_VER, key_id.clone(), version);
+            env.storage().persistent().set(ttl_key, &version_record);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
     }
 
     fn load_key_record(env: &Env, key_id: &BytesN<32>) -> Result<KeyRecord, ContractError> {
@@ -1273,7 +1368,11 @@ impl KeyManagerContract {
             entry_hash: entry_hash.clone(),
         };
 
-        env.storage().persistent().set(&(AUDIT, seq), &entry);
+        {
+            let ttl_key = &(AUDIT, seq);
+            env.storage().persistent().set(ttl_key, &entry);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         env.storage().instance().set(&AUDIT_SEQ, &seq);
         env.storage().instance().set(&AUDIT_TAIL, &entry_hash);
 

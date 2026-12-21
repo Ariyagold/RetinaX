@@ -157,11 +157,19 @@ impl EventStreamContract {
 
         // Persist the event in the sequential log
         let log_key = (symbol_short!("LOG"), event_id);
-        env.storage().persistent().set(&log_key, &envelope);
+        {
+            let ttl_key = &log_key;
+            env.storage().persistent().set(ttl_key, &envelope);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         // Update the latest event pointer for this topic
         let topic_key = (symbol_short!("T_LATEST"), topic.clone());
-        env.storage().persistent().set(&topic_key, &event_id);
+        {
+            let ttl_key = &topic_key;
+            env.storage().persistent().set(ttl_key, &event_id);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         // Append to the global ordered index
         let idx_key = symbol_short!("LOG_IDX");
@@ -171,7 +179,11 @@ impl EventStreamContract {
             .get(&idx_key)
             .unwrap_or(Vec::new(&env));
         index.push_back(event_id);
-        env.storage().persistent().set(&idx_key, &index);
+        {
+            let ttl_key = &idx_key;
+            env.storage().persistent().set(ttl_key, &index);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
 
         // Dispatch to subscriber matching
         subscription::dispatch_to_subscribers(&env, &envelope);

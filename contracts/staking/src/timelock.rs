@@ -35,9 +35,11 @@ fn request_key(id: u64) -> (soroban_sdk::Symbol, u64) {
 
 /// Persist an `UnstakeRequest`.
 pub fn store_request(env: &Env, request: &UnstakeRequest) {
-    env.storage()
-        .persistent()
-        .set(&request_key(request.id), request);
+    {
+        let ttl_key = &request_key(request.id);
+        env.storage().persistent().set(ttl_key, request);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
 }
 
 /// Retrieve an `UnstakeRequest` by ID, returning `None` when not found.

@@ -90,6 +90,7 @@ fn test_create_master_key_before_init_returns_not_initialized() {
         max_uses: 10,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_bytes = BytesN::from_array(&env, &[1; 32]);
@@ -108,6 +109,7 @@ fn test_derive_key_before_init_returns_not_found() {
         max_uses: 10,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
 
@@ -239,6 +241,7 @@ fn test_initialization_enables_admin_operations_and_blocks_unauthorized() {
         max_uses: 5,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(&env),
     };
     let key_bytes = BytesN::from_array(&env, &[42u8; 32]);

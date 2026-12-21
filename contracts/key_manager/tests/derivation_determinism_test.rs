@@ -27,6 +27,7 @@ fn default_policy(env: &Env) -> KeyPolicy {
         max_uses: 0,
         not_before: 0,
         not_after: 0,
+        max_age: 0,
         allowed_ops: Vec::new(env),
     }
 }

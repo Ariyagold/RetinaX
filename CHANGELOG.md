@@ -2,11 +2,10 @@
 
 ### Features
 
-* **access_control:** add admin-managed role hierarchy with inherited base permissions, cycle/depth rejection, and explicit-revoke precedence.
-* **monitoring:** make `health_check.sh` require `CONTRACT_ID` and fail when RPC/contract `is_initialized` check fails.
-* **docs:** add vision-health passport minimal bundle spec and runnable issue/check/expiry demo.
-* **docs:** add privacy-preserving glasses donation matching design and synthetic-data prototype.
-
+* **state_channel:** verify Ed25519 signatures of both parties on `cooperative_close` and `rebalance`, and of the closer on `submit_fraud_proof`, over one canonical message (`signing_message`); channels now store both public keys, rebalances bump the nonce and closes reject stale nonces. **Breaking:** `open_channel`, `open_channel_with_timeout` and `open_multi_hop` take `patient_key` and `provider_key`; the tests that pinned the unverified behaviour are flipped ([#603](https://github.com/RetinaX-Org/RetinaX/issues/603)).
+* **key_manager:** add `KeyPolicy::max_age`, `get_overdue_keys`, `set_key_age_strict`/`is_key_age_strict` and `ContractError::KeyOverdue`; overdue keys emit `KEY_OVRD` on use and are refused in strict mode. **Breaking:** `KeyPolicy` has a new `max_age` field ([#600](https://github.com/RetinaX-Org/RetinaX/issues/600)).
+* **common, vision_records, access_control:** add a shared admin-gated `common::upgrade::upgrade_contract` and an `upgrade` entry point on `vision_records` and `access_control` that keeps state and emits `UPGRADE`; ADR-0004 and the upgrade runbook now route production upgrades through the timelock ([#597](https://github.com/RetinaX-Org/RetinaX/issues/597)).
+* **storage:** add `common::ttl` (30-day threshold, 120-day extension) and extend the TTL of persistent writes in `access_control`, `ai_integration`, `events`, `fhir`, `key_manager` and `staking`, so idle data is no longer archived after a few weeks; see ADR-0015 ([#596](https://github.com/RetinaX-Org/RetinaX/issues/596)).
 * **ai_integration:** require clinician sign-off via access_control before analysis results are final (#619).
 * **analytics:** enforce admin-configured minimum cohort size on metric and trend views (#620).
 * **ai_integration:** add time-decayed provider reputation (#464).

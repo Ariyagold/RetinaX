@@ -34,6 +34,7 @@ fn create_key(
         max_uses: 0,
         not_before,
         not_after,
+        max_age: 0,
         allowed_ops: Vec::new(env),
     };
     let key_bytes = BytesN::from_array(env, &[3; 32]);

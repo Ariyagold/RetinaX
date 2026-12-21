@@ -249,9 +249,11 @@ pub fn assign_role(
         expires_at,
     };
 
-    env.storage()
-        .persistent()
-        .set(&(ROLE_ASSIGN, user.clone()), &assignment);
+    {
+        let ttl_key = &(ROLE_ASSIGN, user.clone());
+        env.storage().persistent().set(ttl_key, &assignment);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     clear_permission_cache(env, user);
     Ok(())
 }
@@ -485,7 +487,11 @@ pub fn grant_custom_permission(
         .ok_or(AccessControlError::NotFound)?;
 
     assignment.custom_grants.push_back(permission);
-    env.storage().persistent().set(&key, &assignment);
+    {
+        let ttl_key = &key;
+        env.storage().persistent().set(ttl_key, &assignment);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     clear_permission_cache(env, user);
     Ok(())
 }
@@ -520,7 +526,11 @@ pub fn revoke_custom_permission(
         .ok_or(AccessControlError::NotFound)?;
 
     assignment.custom_revokes.push_back(permission);
-    env.storage().persistent().set(&key, &assignment);
+    {
+        let ttl_key = &key;
+        env.storage().persistent().set(ttl_key, &assignment);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     clear_permission_cache(env, user);
     Ok(())
 }
@@ -567,10 +577,16 @@ pub fn delegate_role(
         role,
         expires_at,
     };
-    env.storage().persistent().set(&key, &delegation);
-    env.storage()
-        .persistent()
-        .set(&(DEL_PARENT, delegatee.clone()), delegator);
+    {
+        let ttl_key = &key;
+        env.storage().persistent().set(ttl_key, &delegation);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
+    {
+        let ttl_key = &(DEL_PARENT, delegatee.clone());
+        env.storage().persistent().set(ttl_key, delegator);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     let del_idx_key = (DEL_IDX, delegatee.clone());
     let mut delegators: Vec<Address> = env
         .storage()
@@ -579,7 +595,11 @@ pub fn delegate_role(
         .unwrap_or(Vec::new(env));
     if !delegators.contains(delegator) {
         delegators.push_back(delegator.clone());
-        env.storage().persistent().set(&del_idx_key, &delegators);
+        {
+            let ttl_key = &del_idx_key;
+            env.storage().persistent().set(ttl_key, &delegators);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
     }
     clear_permission_cache(env, delegatee);
     Ok(())
@@ -648,10 +668,16 @@ pub fn delegate_permissions(
         permissions,
         expires_at,
     };
-    env.storage().persistent().set(&key, &scoped);
-    env.storage()
-        .persistent()
-        .set(&(DEL_PARENT, delegatee.clone()), delegator);
+    {
+        let ttl_key = &key;
+        env.storage().persistent().set(ttl_key, &scoped);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
+    {
+        let ttl_key = &(DEL_PARENT, delegatee.clone());
+        env.storage().persistent().set(ttl_key, delegator);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     let del_idx_key = (DEL_IDX, delegatee.clone());
     let mut delegators: Vec<Address> = env
         .storage()
@@ -660,7 +686,11 @@ pub fn delegate_permissions(
         .unwrap_or(Vec::new(env));
     if !delegators.contains(delegator) {
         delegators.push_back(delegator.clone());
-        env.storage().persistent().set(&del_idx_key, &delegators);
+        {
+            let ttl_key = &del_idx_key;
+            env.storage().persistent().set(ttl_key, &delegators);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
     }
     clear_permission_cache(env, delegatee);
     Ok(())
@@ -712,7 +742,11 @@ pub fn create_group(
         name: group_name.clone(),
         permissions,
     };
-    env.storage().persistent().set(&(ACL_GRP, group_name), &grp);
+    {
+        let ttl_key = &(ACL_GRP, group_name);
+        env.storage().persistent().set(ttl_key, &grp);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     // Group changes can affect all existing members; the temporary cache is
     // intentionally short-lived, and create/update clears on next lookup.
     Ok(())
@@ -756,7 +790,11 @@ pub fn add_to_group(
     }
 
     groups.push_back(group_name);
-    env.storage().persistent().set(&user_key, &groups);
+    {
+        let ttl_key = &user_key;
+        env.storage().persistent().set(ttl_key, &groups);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     clear_permission_cache(env, user);
     Ok(())
 }
@@ -792,7 +830,11 @@ pub fn remove_from_group(
                 new_list.push_back(g);
             }
         }
-        env.storage().persistent().set(&user_key, &new_list);
+        {
+            let ttl_key = &user_key;
+            env.storage().persistent().set(ttl_key, &new_list);
+            common::ttl::extend_persistent(&env, ttl_key);
+        }
         clear_permission_cache(env, user);
     }
     Ok(())
@@ -839,9 +881,11 @@ pub fn create_access_policy(
         conditions,
         enabled: true,
     };
-    env.storage()
-        .persistent()
-        .set(&(ACC_POL, policy_id), &policy);
+    {
+        let ttl_key = &(ACC_POL, policy_id);
+        env.storage().persistent().set(ttl_key, &policy);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     Ok(())
 }
 
@@ -866,9 +910,11 @@ pub fn set_user_credential(
         return Err(AccessControlError::Unauthorized);
     }
 
-    env.storage()
-        .persistent()
-        .set(&(USR_CRED, user.clone()), &credential);
+    {
+        let ttl_key = &(USR_CRED, user.clone());
+        env.storage().persistent().set(ttl_key, &credential);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     Ok(())
 }
 
@@ -893,9 +939,11 @@ pub fn set_record_sensitivity(
         return Err(AccessControlError::Unauthorized);
     }
 
-    env.storage()
-        .persistent()
-        .set(&(REC_SENS, record_id), &sensitivity);
+    {
+        let ttl_key = &(REC_SENS, record_id);
+        env.storage().persistent().set(ttl_key, &sensitivity);
+        common::ttl::extend_persistent(&env, ttl_key);
+    }
     Ok(())
 }
 

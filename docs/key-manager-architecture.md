@@ -652,9 +652,22 @@ pub struct KeyPolicy {
     pub max_uses: u32,              // Max operations before key expires (0 = unlimited)
     pub not_before: u64,            // Key invalid before this timestamp (0 = no bound)
     pub not_after: u64,             // Key invalid after this timestamp (0 = no bound)
+    pub max_age: u64,               // Max seconds since creation or last rotation (0 = no limit)
     pub allowed_ops: Vec<Symbol>,   // Whitelist of permitted operations (empty = all)
 }
 ```
+
+### Key Age and Rotation Schedule
+
+`max_age` states how old a key may get. A key is **overdue** once the ledger time is past `last_rotated + max_age` (`last_rotated` starts at creation and is reset by every rotation or recovery).
+
+- `get_overdue_keys(start, limit)` lists the overdue active keys among `limit` (at most 100) entries of the key index starting at `start`, so operators and keepers can page through all keys and rotate the ones returned.
+- `use_key` on an overdue key behaves according to the admin-chosen mode (`set_key_age_strict(caller, strict)`, read with `is_key_age_strict`):
+  - **warning** (default): the call succeeds and a `KEY_OVRD` event with `(last_rotated, max_age)` is published, so monitoring can alert;
+  - **strict**: the call fails with `ContractError::KeyOverdue` until the key is rotated.
+- Rotation (`rotate_key`) is never blocked by age.
+
+Existing keys created before this change have no stored `max_age` and must be re-created with the new field; policies passed to `create_master_key` and `derive_key` need `max_age` (use `0` for no limit).
 
 ### Policy Validation
 
@@ -681,6 +694,7 @@ KeyPolicy {
     max_uses: 100,
     not_before: 0,
     not_after: now + 3600,  // Expires in 1 hour
+    max_age: 0,
     allowed_ops: vec![symbol_short!("AUTH")],
 }
 ```
@@ -691,6 +705,7 @@ KeyPolicy {
     max_uses: 0,  // Unlimited
     not_before: 0,
     not_after: 0,  // Never expires
+    max_age: 7_776_000, // Overdue after 90 days without rotation
     allowed_ops: vec![symbol_short!("SIGN")],
 }
 ```
@@ -701,6 +716,7 @@ KeyPolicy {
     max_uses: 0,
     not_before: now + 86400,  // Active tomorrow
     not_after: now + 172800,   // Expires in 2 days
+    max_age: 0,
     allowed_ops: vec![],        // All operations allowed
 }
 ```
