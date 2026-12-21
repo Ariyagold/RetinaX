@@ -194,7 +194,6 @@ impl RulesEngine {
             let applicable = rule.jurisdictions.iter().any(|j| {
                 *j == ctx.jurisdiction
                     || ctx.jurisdiction == Jurisdiction::Both
-                    || *j == Jurisdiction::Both
             });
 
             if !applicable {

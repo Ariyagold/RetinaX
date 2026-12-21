@@ -98,6 +98,7 @@ fn test_verify_sync_empty_discrepancies() {
         &String::from_str(&env, "Observation"),
         &String::from_str(&env, "hash_1"),
     );
+    client.update_exchange_status(&admin, &exchange_id, &emr_bridge::types::SyncStatus::InProgress);
 
     let discrepancies: Vec<String> = Vec::new(&env);
     let verification_id = String::from_str(&env, "v_1");
