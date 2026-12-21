@@ -488,6 +488,27 @@ pub fn revoke_delegation(
     env.storage()
         .persistent()
         .remove(&(DEL_PARENT, delegatee.clone()));
+    // Also drop the delegator from the delegatee's reverse index so a later
+    // delegation from another grantor is not depth-charged for a revoked edge.
+    let del_idx_key = (DEL_IDX, delegatee.clone());
+    if let Some(mut delegators) = env
+        .storage()
+        .persistent()
+        .get::<_, Vec<Address>>(&del_idx_key)
+    {
+        let mut pruned = Vec::new(env);
+        for who in delegators.iter() {
+            if who != *delegator {
+                pruned.push_back(who);
+            }
+        }
+        delegators = pruned;
+        if delegators.len() == 0 {
+            env.storage().persistent().remove(&del_idx_key);
+        } else {
+            env.storage().persistent().set(&del_idx_key, &delegators);
+        }
+    }
     clear_permission_cache(env, delegatee);
     Ok(())
 }
@@ -569,6 +590,27 @@ pub fn revoke_scoped_delegation(
     env.storage()
         .persistent()
         .remove(&(DEL_PARENT, delegatee.clone()));
+    // Also drop the delegator from the delegatee's reverse index so a later
+    // delegation from another grantor is not depth-charged for a revoked edge.
+    let del_idx_key = (DEL_IDX, delegatee.clone());
+    if let Some(mut delegators) = env
+        .storage()
+        .persistent()
+        .get::<_, Vec<Address>>(&del_idx_key)
+    {
+        let mut pruned = Vec::new(env);
+        for who in delegators.iter() {
+            if who != *delegator {
+                pruned.push_back(who);
+            }
+        }
+        delegators = pruned;
+        if delegators.len() == 0 {
+            env.storage().persistent().remove(&del_idx_key);
+        } else {
+            env.storage().persistent().set(&del_idx_key, &delegators);
+        }
+    }
     clear_permission_cache(env, delegatee);
     Ok(())
 }
