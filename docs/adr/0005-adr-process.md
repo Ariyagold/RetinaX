@@ -15,9 +15,9 @@ we adopt a lightweight, repository-local ADR process.
 
 ## Decision
 
-- Store ADRs under `docs/adr/` using a numbered naming scheme:
-  - `0000-template.md` — canonical template
-  - `0001-*.md`, `0002-*.md`, etc. — chronological decision records
+- Store ADRs under `docs/adr/` using four-digit decimal identifiers:
+  - `0000-template.md` — canonical template; it is not a decision record.
+  - `0001-*.md`, `0002-*.md`, and subsequent four-digit IDs — chronological decision records.
 - Require ADRs for:
   - Cross-cutting concerns (storage, access control, events, upgrades, observability).
   - New contracts or subsystems with non-trivial design trade-offs (e.g., treasury, analytics, cross-chain).
@@ -28,8 +28,9 @@ we adopt a lightweight, repository-local ADR process.
   - Rationale
   - Consequences
   - Implementation notes
-- Track ADR status:
+- Give each decision record a status:
   - `Proposed` → `Accepted` → (optionally) `Superseded` or `Deprecated`.
+- Keep the ADR status index in `docs/README.md` in sync with the status recorded in each ADR.
 - Associate ADRs with changes:
   - Reference ADR IDs in PR descriptions and commit messages where relevant (e.g., `Refs ADR-0002`).
 
@@ -48,19 +49,14 @@ we adopt a lightweight, repository-local ADR process.
 - **Positive**:
   - Easier onboarding for new contributors.
   - Clearer historical record for major design choices.
-  - Better alignment between product, engineering, and security teams.
+  - ADR statuses are visible from the documentation index.
 - **Negative / Trade-offs**:
   - Slight overhead for authors to write and maintain ADRs.
-  - Requires discipline to keep ADRs updated when decisions are revisited.
+  - Requires discipline to keep ADR statuses and the index current when decisions are revisited.
 
 ## Implementation Notes
 
-- Existing ADRs:
-  - `0001-storage-design.md`
-  - `0002-access-control-design.md`
-  - `0003-event-system-design.md`
-  - `0004-upgrade-strategy.md`
+- Existing decision records use four-digit identifiers. The complete list and current statuses are maintained in the Architecture Decision Records index in `docs/README.md`.
+- When creating or changing an ADR, update both its status and the index in `docs/README.md`.
 - Future work:
-  - Consider an index section in the main `README.md` or `docs/architecture.md` that links to key ADRs.
-  - Optionally adopt tooling or CI checks to:
-    - Enforce ADR references for certain labels (e.g., `architecture`, `security`).
+  - Consider tooling or CI checks to enforce ADR references for changes with relevant labels (e.g., `architecture`, `security`).
