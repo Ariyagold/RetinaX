@@ -300,10 +300,4 @@ Audit logging supports compliance with:
 
 ## Future Enhancements
 
-Potential future enhancements:
-
-1. **Audit Report Generation**: Automated report generation functions
-2. **Anomaly Detection**: Built-in detection of unusual access patterns
-3. **Compression**: Compression of old audit entries to save storage
-4. **Export Functions**: Functions to export audit logs for external analysis
-5. **Retention Policies**: Configurable retention policies for audit logs
+Plans are kept in the [roadmap](roadmap.md).

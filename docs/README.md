@@ -4,6 +4,7 @@ Welcome to the RetinaX documentation. This index groups every guide by the audie
 
 ## Contributors
 
+- [Roadmap](roadmap.md) — What comes now, next and later.
 - [Getting Started](GETTING_STARTED.md) — Quickstart guide for building and testing RetinaX locally.
 - [Glossary](GLOSSARY.md) — Definitions for Soroban, healthcare, and RetinaX domain terms.
 - [Architecture Overview](architecture.md) — System architecture, module boundaries, and deployment topology.

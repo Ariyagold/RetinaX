@@ -2,6 +2,7 @@
 
 ### Features
 
+* **docs:** `docs/roadmap.md` is the single list of plans, grouped as now, next and later; the scattered "Future Enhancements" lists and the website's Roadmap link point to it ([#656](https://github.com/RetinaX-Org/RetinaX/issues/656)).
 * **tooling:** `scripts/sandbox.sh` goes from a clean checkout to a readable record in one command: it starts a local network, deploys the core stack, creates fictional demo providers, patients and records, and reads one back. `scripts/deploy.sh` now uses the `stellar` CLI when installed (`RETINAX_CLI`) and the identity in `RETINAX_SOURCE`, and builds only the stack contracts ([#644](https://github.com/RetinaX-Org/RetinaX/issues/644)).
 * **tooling:** `docs/error-codes.md` is generated from every `#[contracterror]` enum by `scripts/error_codes.py`. `decode <contract> <code>` explains an `Error(Contract, #N)`, and CI fails when the file is out of date or an enum reuses a code ([#645](https://github.com/RetinaX-Org/RetinaX/issues/645)).
 * **tooling:** `contracts/storage_layout.json` records the layout of every `#[contracttype]`. `scripts/check_storage_layout.py` fails CI when a stored struct or enum changes without a recorded migration; see `docs/runbook/upgrades.md` ([#646](https://github.com/RetinaX-Org/RetinaX/issues/646)).

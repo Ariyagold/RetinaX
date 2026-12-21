@@ -462,8 +462,4 @@ soroban contract invoke \
 
 ## 17. Future Enhancements
 
-- [ ] Meta-transaction support for gasless operations
-- [ ] Zero-knowledge proof integration for anonymous access verification
-- [ ] Cross-chain record anchoring via `cross_chain` contract
-- [ ] Automated key rotation scheduling
-- [ ] Enhanced analytics integration for access pattern monitoring
+Plans are kept in the [roadmap](roadmap.md).

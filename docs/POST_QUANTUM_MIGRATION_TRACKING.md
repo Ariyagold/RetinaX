@@ -47,18 +47,7 @@ When a cryptanalytically relevant quantum computer (CRQC) becomes viable, an att
 - [x] Implemented strict validation and rejection of invalid proof system identifiers (`ProofValidationError::InvalidProofSystemId` -> `ContractError::InvalidProofSystem`).
 - [x] Added unit and integration test suite in [`contracts/zk_verifier/tests/test_post_quantum_readiness.rs`](../contracts/zk_verifier/tests/test_post_quantum_readiness.rs).
 
-### Phase 2: Soroban Host Hash Precompiles & SDK Updates
-- [ ] Implement prototype STARK FRI verifier in `contracts/zk_verifier/src/stark.rs`.
-- [ ] Propose Stellar Core host functions for high-speed Blake3/Poseidon hash execution to satisfy CPU instruction limits for 40KB+ Merkle auth paths.
-- [ ] Extend [`sdk/zk_prover`](../sdk/zk_prover) to generate STARK execution traces for identity and consent circuits.
+### Later phases
 
-### Phase 3: Dual-Verification & Deprecation Period
-- [ ] Deploy contract upgrade introducing parallel verification paths:
-  - `request.proof_type == ProofSystemId::Groth16Bn254`: BN254 pairing evaluation.
-  - `request.proof_type == ProofSystemId::StarkFri`: STARK FRI verification.
-- [ ] Emit on-chain deprecation warnings for legacy BN254 proof submissions.
-- [ ] Migrate optometry clinics and vision health clients to STARK prover client toolchain.
+The remaining phases (STARK prototype, dual verification, full cutover) are in the [roadmap](roadmap.md#post-quantum-migration).
 
-### Phase 4: Full Cutover & Legacy Purge
-- [ ] Disable `ProofSystemId::Groth16Bn254` on-chain.
-- [ ] Purge `ark-bn254` and elliptic curve pairing routines from contract binary, saving Wasm code size and attack surface.
