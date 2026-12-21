@@ -2212,6 +2212,101 @@
       ],
       "version": 1
     },
+    "fhir::AllergyClinicalStatus": {
+      "kind": "enum",
+      "file": "contracts/fhir/src/types.rs",
+      "layout": [
+        "Active",
+        "Inactive",
+        "Resolved",
+        "Unspecified"
+      ],
+      "version": 1
+    },
+    "fhir::AllergyIntolerance": {
+      "kind": "struct",
+      "file": "contracts/fhir/src/types.rs",
+      "layout": [
+        "id: String",
+        "clinical_status: AllergyClinicalStatus",
+        "verification_status: AllergyVerificationStatus",
+        "allergy_type: AllergyIntoleranceType",
+        "categories: Vec<AllergyIntoleranceCategory>",
+        "criticality: AllergyIntoleranceCriticality",
+        "code_system: String",
+        "code_value: String",
+        "patient_id: String",
+        "recorded_date: u64",
+        "reactions: Vec<AllergyReaction>",
+        "note_hash: Option<BytesN<32>>"
+      ],
+      "version": 1
+    },
+    "fhir::AllergyIntoleranceCategory": {
+      "kind": "enum",
+      "file": "contracts/fhir/src/types.rs",
+      "layout": [
+        "Food",
+        "Medication",
+        "Environment",
+        "Biologic"
+      ],
+      "version": 1
+    },
+    "fhir::AllergyIntoleranceCriticality": {
+      "kind": "enum",
+      "file": "contracts/fhir/src/types.rs",
+      "layout": [
+        "Low",
+        "High",
+        "UnableToAssess",
+        "Unspecified"
+      ],
+      "version": 1
+    },
+    "fhir::AllergyIntoleranceType": {
+      "kind": "enum",
+      "file": "contracts/fhir/src/types.rs",
+      "layout": [
+        "Allergy",
+        "Intolerance",
+        "Unspecified"
+      ],
+      "version": 1
+    },
+    "fhir::AllergyReaction": {
+      "kind": "struct",
+      "file": "contracts/fhir/src/types.rs",
+      "layout": [
+        "manifestation_system: String",
+        "manifestation_code: String",
+        "severity: AllergyReactionSeverity"
+      ],
+      "version": 1
+    },
+    "fhir::AllergyReactionSeverity": {
+      "kind": "enum",
+      "file": "contracts/fhir/src/types.rs",
+      "layout": [
+        "Mild",
+        "Moderate",
+        "Severe",
+        "Unspecified"
+      ],
+      "version": 1
+    },
+    "fhir::AllergyVerificationStatus": {
+      "kind": "enum",
+      "file": "contracts/fhir/src/types.rs",
+      "layout": [
+        "Unconfirmed",
+        "Confirmed",
+        "Refuted",
+        "EnteredInError",
+        "Unspecified"
+      ],
+      "version": 1
+    },
     "fhir::DiagnosticReport": {
       "kind": "struct",
       "file": "contracts/fhir/src/types.rs",
@@ -3614,6 +3709,15 @@
         "status: ChannelStatus",
         "challenge_end: Option<u64>",
         "intermediary: Option<Address>"
+      ],
+      "version": 1
+    },
+    "state_channel::RecordCommitment": {
+      "kind": "struct",
+      "file": "contracts/state_channel/src/settlement.rs",
+      "layout": [
+        "root: BytesN<32>",
+        "count: u32"
       ],
       "version": 1
     },

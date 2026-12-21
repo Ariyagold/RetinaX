@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Bytes, String, Vec};
+use soroban_sdk::{contracttype, Bytes, BytesN, String, Vec};
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -125,6 +125,111 @@ pub struct MedicationRequest {
     pub validity_period_start: u64, // dispenseRequest.validityPeriod.start
     pub validity_period_end: u64,   // dispenseRequest.validityPeriod.end
     pub dosage_text: String,        // dosage[].text (lens parameters)
+}
+
+// ── AllergyIntolerance (FHIR R4) ────────────────────────────────────────────
+
+/// FHIR R4 `AllergyIntolerance.clinicalStatus`
+/// (`http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical`).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AllergyClinicalStatus {
+    Active,
+    Inactive,
+    Resolved,
+    /// The element is absent from the FHIR resource.
+    Unspecified,
+}
+
+/// FHIR R4 `AllergyIntolerance.verificationStatus`
+/// (`http://terminology.hl7.org/CodeSystem/allergyintolerance-verification`).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AllergyVerificationStatus {
+    Unconfirmed,
+    Confirmed,
+    Refuted,
+    EnteredInError,
+    /// The element is absent from the FHIR resource.
+    Unspecified,
+}
+
+/// FHIR R4 `AllergyIntolerance.type`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AllergyIntoleranceType {
+    Allergy,
+    Intolerance,
+    /// The element is absent from the FHIR resource.
+    Unspecified,
+}
+
+/// FHIR R4 `AllergyIntolerance.category`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AllergyIntoleranceCategory {
+    Food,
+    Medication,
+    Environment,
+    Biologic,
+}
+
+/// FHIR R4 `AllergyIntolerance.criticality`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AllergyIntoleranceCriticality {
+    Low,
+    High,
+    UnableToAssess,
+    /// The element is absent from the FHIR resource.
+    Unspecified,
+}
+
+/// FHIR R4 `AllergyIntolerance.reaction.severity`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AllergyReactionSeverity {
+    Mild,
+    Moderate,
+    Severe,
+    /// The element is absent from the FHIR resource.
+    Unspecified,
+}
+
+/// One `AllergyIntolerance.reaction`, reduced to coded data.
+///
+/// `manifestation` (1..* in R4) is carried as a single SNOMED CT coding.
+/// Free-text `description` and `note` are not stored. `Unspecified`
+/// variants stand for an absent optional element.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AllergyReaction {
+    pub manifestation_system: String, // reaction.manifestation.coding.system
+    pub manifestation_code: String,   // reaction.manifestation.coding.code
+    pub severity: AllergyReactionSeverity,
+}
+
+/// FHIR R4 AllergyIntolerance, coded fields only.
+///
+/// Stores codes, enums, opaque ids and hashes, never free text that could
+/// identify a patient: there is no `code.text`, `note` or reaction
+/// `description`. A clinician's note can be anchored with `note_hash`
+/// (SHA-256 of the off-chain text).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AllergyIntolerance {
+    pub id: String,
+    pub clinical_status: AllergyClinicalStatus,
+    pub verification_status: AllergyVerificationStatus,
+    pub allergy_type: AllergyIntoleranceType,
+    pub categories: Vec<AllergyIntoleranceCategory>,
+    pub criticality: AllergyIntoleranceCriticality,
+    pub code_system: String, // code.coding.system (substance)
+    pub code_value: String,  // code.coding.code
+    pub patient_id: String,  // patient: opaque Patient.id (required)
+    pub recorded_date: u64,  // recordedDate (Unix timestamp, 0 = absent)
+    pub reactions: Vec<AllergyReaction>,
+    pub note_hash: Option<BytesN<32>>,
 }
 
 #[soroban_sdk::contracterror]

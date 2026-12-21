@@ -63,7 +63,7 @@ fn test_cooperative_lifecycle() {
     client.cooperative_close(&channel_id, &balance, &nonce, &sig, &sig);
 
     // 3. Settle
-    client.settle(&channel_id);
+    client.settle(&channel_id, &Vec::new(&env));
 }
 
 #[test]
@@ -91,14 +91,14 @@ fn test_dispute_lifecycle() {
     client.submit_fraud_proof(&channel_id, &10, &600, &sig);
 
     // 3. Try settle too early
-    let res = client.try_settle(&channel_id);
+    let res = client.try_settle(&channel_id, &Vec::new(&env));
     assert!(res.is_err());
 
     // 4. Advance time
     env.ledger().set_timestamp(env.ledger().timestamp() + 86401);
 
     // 5. Settle
-    client.settle(&channel_id);
+    client.settle(&channel_id, &Vec::new(&env));
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn test_fraudulent_dispute_penalty_and_valid_evidence() {
     );
     client.submit_fraud_proof(&channel_id, &1, &600, &sig);
     env.ledger().set_timestamp(env.ledger().timestamp() + 86401);
-    client.settle(&channel_id);
+    client.settle(&channel_id, &Vec::new(&env));
 }
 
 #[test]
@@ -193,17 +193,17 @@ fn test_settlement_rejected_before_timeout_and_succeeds_after_without_fraud_proo
     // 3. Settlement before timeout expires MUST be rejected with ChallengePeriodActive
     env.ledger().set_timestamp(env.ledger().timestamp() + 1_800);
     assert_eq!(
-        client.try_settle(&channel_id),
+        client.try_settle(&channel_id, &Vec::new(&env)),
         Err(Ok(common::CommonError::ChallengePeriodActive))
     );
 
     // 4. Settlement after timeout expires (with no fraud proof) MUST succeed
     env.ledger().set_timestamp(env.ledger().timestamp() + 1_801);
-    client.settle(&channel_id);
+    client.settle(&channel_id, &Vec::new(&env));
 
     // Settled channel cannot be settled again
     assert_eq!(
-        client.try_settle(&channel_id),
+        client.try_settle(&channel_id, &Vec::new(&env)),
         Err(Ok(common::CommonError::InvalidChannelState))
     );
 }
@@ -233,7 +233,7 @@ fn test_fraud_proof_inside_window_overrides_stale_state() {
     env.ledger().set_timestamp(env.ledger().timestamp() + 3601);
 
     // Finalize forced settlement with the updated state
-    client.settle(&channel_id);
+    client.settle(&channel_id, &Vec::new(&env));
 }
 
 #[test]
@@ -264,7 +264,7 @@ fn test_fraud_proof_after_window_rejected() {
     );
 
     // Settle proceeds normally
-    client.settle(&channel_id);
+    client.settle(&channel_id, &Vec::new(&env));
 }
 
 #[test]
@@ -289,10 +289,11 @@ fn test_funds_never_locked_forever_when_counterparty_goes_silent() {
 
     // 3. Counterparty never responds or submits proofs. Dispute window passes.
     let dispute_window = client.get_dispute_window();
-    env.ledger().set_timestamp(env.ledger().timestamp() + dispute_window + 1);
+    env.ledger()
+        .set_timestamp(env.ledger().timestamp() + dispute_window + 1);
 
     // 4. Patient invokes settle: channel closes without counterparty participation!
-    client.settle(&channel_id);
+    client.settle(&channel_id, &Vec::new(&env));
 }
 
 #[test]

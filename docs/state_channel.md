@@ -57,3 +57,36 @@ In normal operation, both parties conclude the channel via `cooperative_close`, 
 - Either participant (or an automated keeper) calls `settle(env, channel_id)`.
 - The contract updates status to `ChannelStatus::Closed`, triggers settlement batch processing, and finalizes balances on-chain.
 - **Result**: Even if a counterparty vanishes permanently, the channel unlocks and settles upon dispute window expiry.
+
+---
+
+## 3. Settling Records into `vision_records`
+
+A channel carries record inputs (`BatchRecordInput { patient, record_type, data_hash }`)
+off-chain. Settlement writes them into `vision_records` and checks them against a
+root both parties agreed to.
+
+1. **Commit** — while the channel is `Open`, patient and provider both authorize
+   `commit_records(channel_id, root, count)`. A later commitment replaces an
+   earlier one. `compute_records_root(records)` returns the root the contract
+   expects.
+2. **Close** — `cooperative_close` or `unilateral_close` as before.
+3. **Settle** — anyone calls `settle(channel_id, records)`; the `vision_records`
+   call needs the channel provider's authorization.
+   * With a commitment: `records` must have the committed length, every
+     `patient` must be the channel's patient, and the recomputed root must
+     match (`InvalidSignature` otherwise). The batch goes to
+     `vision_records::add_records`; if that call fails, settlement reverts and
+     the channel is not closed, so it can be retried.
+   * Without a commitment: `records` must be empty and nothing is written.
+4. **Read back** — `settle` returns the new record ids, and
+   `get_settled_records(channel_id)` returns them later. `CH_SETL` is emitted
+   with the number of records written.
+
+**Merkle root.** Leaves are `sha256(0x00 || xdr(record))`; inner nodes are
+`sha256(0x01 || left || right)`; an odd node at the end of a level is carried up
+unchanged. Order matters: the same records in a different order give a
+different root.
+
+`settle(channel_id)` now takes the records as a second argument and returns
+`Vec<u64>`; callers of the old one-argument form must be updated.

@@ -34,7 +34,7 @@ and commit the result. CI runs `python3 scripts/error_codes.py check`, which fai
 
 <!-- BEGIN GENERATED ERROR CODES: run `python3 scripts/error_codes.py generate` -->
 
-408 codes in 30 enums across 23 crates. Generated from the `#[contracterror]` enums in `contracts/*/src`; do not edit by hand.
+414 codes in 30 enums across 23 crates. Generated from the `#[contracterror]` enums in `contracts/*/src`; do not edit by hand.
 
 ### `access_control`
 
@@ -387,6 +387,8 @@ Can also return shared `CommonError` codes (see `common`).
 
 ### `key_manager`
 
+Can also return shared `CommonError` codes (see `common`).
+
 `ContractError` ([contracts/key_manager/src/lib.rs](../contracts/key_manager/src/lib.rs))
 
 | Code | Variant | Meaning |
@@ -406,6 +408,7 @@ Can also return shared `CommonError` codes (see `common`).
 | 13 | `InsufficientApprovals` | Recovery request has not reached the required guardian approval threshold. |
 | 14 | `CooldownNotExpired` | Timelock cooldown period has not elapsed for recovery execution. |
 | 15 | `KeyRevoked` | Operation failed because the key has been permanently revoked. |
+| 16 | `Paused` | The contract is paused; key creation, use, rotation and recovery are disabled. |
 
 ### `metering`
 
@@ -510,8 +513,13 @@ Can also return shared `CommonError` codes (see `common`).
 | 5 | `TxNotFound` |  |
 | 6 | `TooEarly` |  |
 | 7 | `DelayTooShort` |  |
+| 8 | `Expired` | The grace period after `execute_after` has passed; the transaction can no longer be executed and should be removed with `expire_tx`. |
+| 9 | `NotExpired` | `expire_tx` was called on a transaction that is still executable. |
+| 10 | `InvalidGracePeriod` | `set_grace_period` was called with a zero grace period. |
 
 ### `treasury`
+
+Can also return shared `CommonError` codes (see `common`).
 
 `ContractError` ([contracts/treasury/src/lib.rs](../contracts/treasury/src/lib.rs))
 
@@ -540,6 +548,7 @@ Can also return shared `CommonError` codes (see `common`).
 | 21 | `CliffNotReached` |  |
 | 22 | `NoClaimableTokens` |  |
 | 23 | `InvalidStreamSchedule` |  |
+| 24 | `Paused` | The contract is paused; fund-moving entry points are disabled. |
 
 ### `vault`
 
@@ -564,6 +573,7 @@ Can also return shared `CommonError` codes (see `common`).
 | 13 | `SelfTransfer` | Source and destination vault are the same. |
 | 14 | `AssetLimitReached` | The supported-asset registry is full (`accounting::MAX_SUPPORTED_ASSETS`). |
 | 15 | `DepositNotReceived` | The token reported no increase in custody for a deposit. |
+| 16 | `Paused` | The contract is paused; key and fund operations are disabled. |
 
 ### `vision_records`
 

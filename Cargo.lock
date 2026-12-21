@@ -1482,6 +1482,7 @@ dependencies = [
 name = "key_manager"
 version = "1.2.2"
 dependencies = [
+ "common",
  "identity",
  "proptest",
  "soroban-sdk",
@@ -1869,6 +1870,7 @@ version = "1.2.2"
 dependencies = [
  "common",
  "soroban-sdk",
+ "vision_records",
 ]
 
 [[package]]
@@ -2558,6 +2560,7 @@ dependencies = [
 name = "treasury"
 version = "1.2.2"
 dependencies = [
+ "common",
  "governor",
  "soroban-sdk",
 ]

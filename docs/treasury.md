@@ -186,6 +186,18 @@ The treasury contract manages a single token balance (a SAC-compatible asset) he
      get_allocation_for_category("OPS") -> AllocationSummary { total_spent, ... }
      ```
 
+## Emergency Pause
+
+The admin can stop every fund-moving entry point during an incident with
+`pause(admin)` and lift it with `unpause(admin)`; `is_paused()` reports the
+state. The switch is `common::pausable`, shared with `vault` and `key_manager`.
+
+While paused, `governor_spend`, `create_transfer_proposal`,
+`create_swap_proposal`, `approve_proposal`, `execute_proposal`, `create_stream`
+and `cancel_stream` fail with `ContractError::Paused` (24). Read functions and
+stream `claim` stay open, so recipients can still take tokens that have already
+vested to them. See `docs/runbook/incident-response.md` for the commands.
+
 ## Security and Governance Considerations
 
 - Treasury holds potentially significant funds; key practices:

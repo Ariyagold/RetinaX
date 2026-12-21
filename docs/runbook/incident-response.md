@@ -62,6 +62,52 @@ soroban contract invoke \
   --admin <ADMIN_ADDRESS>
 ```
 
+### 3.1 Pausing contracts that hold funds or keys
+
+`treasury`, `vault` and `key_manager` share the `common::pausable` switch. Each
+exposes `pause`, `unpause` and `is_paused`; only the stored admin can call the
+first two. Pausing emits `("PAUSED", admin)` and unpausing `("UNPAUSED", admin)`.
+Guarded calls fail with the contract's `Paused` error code (treasury `24`,
+vault `16`, key_manager `16`).
+
+```bash
+# Pause (repeat for each affected contract)
+for ID in <TREASURY_ID> <VAULT_ID> <KEY_MANAGER_ID>; do
+  soroban contract invoke \
+    --id "$ID" \
+    --source <CONTRACT_ADMIN_IDENTITY> \
+    --network <NETWORK> \
+    -- \
+    pause \
+    --admin <ADMIN_ADDRESS>
+done
+
+# Confirm
+soroban contract invoke --id <CONTRACT_ID> --network <NETWORK> -- is_paused
+
+# Resume (only after patch validation)
+soroban contract invoke \
+  --id <CONTRACT_ID> \
+  --source <CONTRACT_ADMIN_IDENTITY> \
+  --network <NETWORK> \
+  -- \
+  unpause \
+  --admin <ADMIN_ADDRESS>
+```
+
+What a pause blocks, and what it leaves open on purpose:
+
+| Contract | Blocked while paused | Still available |
+|---|---|---|
+| `treasury` | `governor_spend`, `create_transfer_proposal`, `create_swap_proposal`, `approve_proposal`, `execute_proposal`, `create_stream`, `cancel_stream` | all reads, stream `claim` |
+| `vault` | `configure_vault`, `reconstruct_key`, `submit_emergency_approval`, `emergency_reconstruct`, `rotate_key`, `trigger_deadman_release`, `migrate_vault`, `add_supported_asset`, `remove_supported_asset`, `deposit`, `transfer_between_vaults` | all reads, `touch_activity`, owner `withdraw` |
+| `key_manager` | `set_identity_contract`, `create_master_key`, `derive_key`, `use_key`, `rotate_key`, `initiate_recovery`, `approve_recovery`, `execute_recovery` | all reads (including `derive_record_key*` and `attest_key`), `revoke_key`, `cancel_recovery` |
+
+User exits (`claim`, `withdraw`) stay open so a pause never traps funds that
+already belong to a recipient or vault owner. If the incident is in the exit
+path itself, pausing does not stop it: upgrade the contract instead (see
+`docs/runbook/upgrades.md`).
+
 ## 4. Emergency Access Revocation (Bulk)
 
 Use this for suspicious emergency grants from `docs/emergency-protocol.md` events (`EMRG_GRT`, `EMRG_USE`, `EMRG_REV`).

@@ -301,6 +301,8 @@ pub enum ContractError {
     CooldownNotExpired = 14,
     /// Operation failed because the key has been permanently revoked.
     KeyRevoked = 15,
+    /// The contract is paused; key creation, use, rotation and recovery are disabled.
+    Paused = 16,
 }
 
 /// Main contract implementation for hierarchical key management.
@@ -341,6 +343,37 @@ impl KeyManagerContract {
         Ok(())
     }
 
+    /// Pause key creation, use, rotation and the recovery flow (admin only).
+    ///
+    /// Blocked while paused: `set_identity_contract`, `create_master_key`,
+    /// `derive_key`, `use_key`, `rotate_key`, `initiate_recovery`,
+    /// `approve_recovery` and `execute_recovery`. `revoke_key` and
+    /// `cancel_recovery` stay open because they reduce exposure during an
+    /// incident; read functions stay open too.
+    ///
+    /// # Events
+    /// `("PAUSED", admin)`
+    pub fn pause(env: Env, admin: Address) -> Result<(), ContractError> {
+        Self::require_admin(&env, &admin)?;
+        common::pausable::pause(&env, &admin);
+        Ok(())
+    }
+
+    /// Lift the emergency pause (admin only).
+    ///
+    /// # Events
+    /// `("UNPAUSED", admin)`
+    pub fn unpause(env: Env, admin: Address) -> Result<(), ContractError> {
+        Self::require_admin(&env, &admin)?;
+        common::pausable::unpause(&env, &admin);
+        Ok(())
+    }
+
+    /// Returns `true` while the emergency pause is active.
+    pub fn is_paused(env: Env) -> bool {
+        common::pausable::is_paused(&env)
+    }
+
     /// Update the identity contract address (admin only).
     ///
     /// # Arguments
@@ -357,6 +390,7 @@ impl KeyManagerContract {
         caller: Address,
         identity_contract: Address,
     ) -> Result<(), ContractError> {
+        Self::require_not_paused(&env)?;
         Self::require_admin(&env, &caller)?;
         env.storage().instance().set(&IDENTITY, &identity_contract);
         Ok(())
@@ -390,6 +424,7 @@ impl KeyManagerContract {
         rotation_interval: u64,
         key_bytes: BytesN<32>,
     ) -> Result<BytesN<32>, ContractError> {
+        Self::require_not_paused(&env)?;
         Self::require_admin(&env, &caller)?;
         Self::validate_policy(&policy)?;
 
@@ -466,6 +501,7 @@ impl KeyManagerContract {
         policy: KeyPolicy,
         rotation_interval: u64,
     ) -> Result<BytesN<32>, ContractError> {
+        Self::require_not_paused(&env)?;
         caller.require_auth();
         let mut parent = Self::load_key_record(&env, &parent_id)?;
         Self::require_owner_or_admin(&env, &caller, &parent.owner)?;
@@ -546,6 +582,7 @@ impl KeyManagerContract {
         key_id: BytesN<32>,
         operation: Symbol,
     ) -> Result<BytesN<32>, ContractError> {
+        Self::require_not_paused(&env)?;
         caller.require_auth();
         let mut record = Self::load_key_record(&env, &key_id)?;
         Self::require_owner_or_admin(&env, &caller, &record.owner)?;
@@ -652,6 +689,7 @@ impl KeyManagerContract {
     /// # Events
     /// * `AUDIT` - Published with action `KEY_ROT`
     pub fn rotate_key(env: Env, caller: Address, key_id: BytesN<32>) -> Result<u32, ContractError> {
+        Self::require_not_paused(&env)?;
         caller.require_auth();
         let mut record = Self::load_key_record(&env, &key_id)?;
         Self::require_owner_or_admin(&env, &caller, &record.owner)?;
@@ -759,6 +797,7 @@ impl KeyManagerContract {
         key_id: BytesN<32>,
         new_key: BytesN<32>,
     ) -> Result<(), ContractError> {
+        Self::require_not_paused(&env)?;
         guardian.require_auth();
         let record = Self::load_key_record(&env, &key_id)?;
         let (guardians, threshold) = Self::load_guardians(&env, &record.owner)?;
@@ -817,6 +856,7 @@ impl KeyManagerContract {
         guardian: Address,
         key_id: BytesN<32>,
     ) -> Result<(), ContractError> {
+        Self::require_not_paused(&env)?;
         guardian.require_auth();
         let record = Self::load_key_record(&env, &key_id)?;
         let (guardians, threshold) = Self::load_guardians(&env, &record.owner)?;
@@ -875,6 +915,7 @@ impl KeyManagerContract {
         caller: Address,
         key_id: BytesN<32>,
     ) -> Result<u32, ContractError> {
+        Self::require_not_paused(&env)?;
         caller.require_auth();
         let record = Self::load_key_record(&env, &key_id)?;
         let (guardians, threshold) = Self::load_guardians(&env, &record.owner)?;
@@ -1037,6 +1078,10 @@ impl KeyManagerContract {
     /// None
     pub fn get_audit_tail(env: Env) -> Option<BytesN<32>> {
         env.storage().instance().get(&AUDIT_TAIL)
+    }
+
+    fn require_not_paused(env: &Env) -> Result<(), ContractError> {
+        common::pausable::require_not_paused(env).map_err(|_| ContractError::Paused)
     }
 
     fn require_admin(env: &Env, caller: &Address) -> Result<(), ContractError> {
