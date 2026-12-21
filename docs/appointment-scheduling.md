@@ -575,16 +575,7 @@ Appointments can be linked to vision records:
 
 ## Future Enhancements
 
-Potential improvements to the appointment system:
-
-1. **Recurring Appointments**: Support for recurring appointment series
-2. **Waitlist Management**: Queue system for appointment slots
-3. **Availability Checking**: Real-time provider availability
-4. **Automated Reminders**: Scheduled reminder jobs
-5. **Appointment Slots**: Time slot management
-6. **Integration with Calendar**: External calendar sync
-7. **No-Show Tracking**: Automatic no-show detection
-8. **Cancellation Policies**: Time-based cancellation rules
+Plans are kept in the [roadmap](roadmap.md).
 
 ## Compliance
 

@@ -849,35 +849,7 @@ pub fn use_key(...) -> Result<BytesN<32>, ContractError> {
 
 ## Future Enhancements
 
-### 1. Post-Quantum Cryptography
-
-**Problem**: SHA-256 and elliptic curves vulnerable to quantum computers
-
-**Solution**: Integrate post-quantum algorithms like NIST-approved lattice-based schemes (Kyber, Dilithium) or hash-based signatures (SPHINCS+)
-
-### 2. Zero-Knowledge Key Proofs
-
-**Problem**: Key usage reveals which key is being used
-
-**Solution**: ZK proofs of key ownership - prove "I own a valid key" without revealing which key
-
-### 3. Multi-Party Computation (MPC)
-
-**Problem**: Single point of compromise for key material
-
-**Solution**: Split keys across multiple parties - threshold signatures require M-of-N parties
-
-### 4. Automated Policy Management
-
-**Problem**: Static policies don't adapt to context
-
-**Solution**: Dynamic, context-aware policies with time-of-day restrictions, risk-based authentication, and AI anomaly detection
-
-### 5. Formal Verification
-
-**Problem**: Complex contract logic hard to audit manually
-
-**Solution**: Formally verify critical properties - prove key hierarchy invariants hold, verify audit chain can't be broken
+Plans are kept in the [roadmap](roadmap.md).
 
 ---
 

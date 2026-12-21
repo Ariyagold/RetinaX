@@ -309,8 +309,4 @@ Tests are automatically run in CI/CD pipelines:
 
 ## Future Enhancements
 
-- [ ] Performance benchmarks
-- [ ] Stress testing
-- [ ] Fuzzing tests
-- [ ] Mutation testing
-- [ ] Contract upgrade testing
+Plans are kept in the [roadmap](roadmap.md).

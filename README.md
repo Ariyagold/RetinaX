@@ -364,6 +364,7 @@ make deploy-mainnet
 
 ### Documentation
 
+- [Roadmap](docs/roadmap.md) - What comes now, next and later
 - [Documentation Index](docs/README.md) - Landing page for all RetinaX guides
 - [API Reference](docs/api.md)
 - [Architecture Overview](docs/architecture.md)

@@ -463,10 +463,4 @@ Set up monitoring for:
 
 ## Future Enhancements
 
-Potential improvements to the protocol:
-
-1. **Multi-signature Requirements**: Require multiple providers to approve
-2. **Conditional Extensions**: Allow extensions with re-attestation
-3. **Granular Permissions**: Different access levels for emergency access
-4. **Integration with Consent**: Link to patient consent preferences
-5. **Automated Notifications**: Enhanced notification mechanisms
+Plans are kept in the [roadmap](roadmap.md).
