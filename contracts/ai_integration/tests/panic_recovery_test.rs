@@ -434,7 +434,11 @@ fn test_panic_recovery_request_counter_saturation() {
 
     // Manually set request counter to near u64::MAX
     let counter_key = soroban_sdk::symbol_short!("REQCTR");
-    env.storage().instance().set(&counter_key, &(u64::MAX - 1));
+    // Instance storage writes are only legal inside a contract context; host
+    // the deployed contract so the manual counter saturation is visible to it.
+    env.as_contract(&client.address, || {
+        env.storage().instance().set(&counter_key, &(u64::MAX - 1));
+    });
 
     let requester = Address::generate(&env);
     let patient = Address::generate(&env);
