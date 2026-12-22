@@ -36,7 +36,9 @@
     "connectWallet": "Conectar Carteira",
     "connectWalletAria": "Conectar Carteira Stellar",
     "githubOrg": "Organização no GitHub",
-    "githubAria": "Ver RetinaX no GitHub (abre em nova aba)"
+    "githubAria": "Ver RetinaX no GitHub (abre em nova aba)",
+    "dashboard": "Painel",
+    "claims": "Sinistros"
   },
   "hero": {
     "tagHealthcare": "Infraestrutura de Saúde",
@@ -371,5 +373,20 @@
     "statusVerified": "Verificado",
     "statusSyncing": "Sincronizando",
     "statusArchived": "Arquivado"
+  },
+  "dashboard": {
+    "title": "Seu painel de saúde",
+    "walletDisconnected": "Carteira não conectada. Conecte sua carteira Stellar para ver seus dados. Mostrando dados de demonstração da testnet.",
+    "profile": "Perfil",
+    "prescriptions": "Prescrições",
+    "grants": "Acessos concedidos",
+    "grantsDesc": "Permissões ativas que você concedeu. Revogar exige assinatura da carteira e remove o acesso com sucesso.",
+    "audit": "Registro de auditoria",
+    "auditDesc": "Atividade recente on-chain da sua conta."
+  },
+  "claims": {
+    "title": "Sinistros de seguro",
+    "desc": "Acompanhe sinistros de visão, status e valores.",
+    "demoNote": "Dados de demonstração. Conecte uma carteira na testnet para carregar sinistros quando houver dados do contrato."
   }
 }

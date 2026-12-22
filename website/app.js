@@ -47,6 +47,7 @@ if (typeof document !== 'undefined') {
     initWallet();
     initGlobalSpinner();
     initThemeToggle();
+    initDashboard();
     const year = document.getElementById('copyright-year');
     if (year) year.textContent = String(new Date().getFullYear());
   });
@@ -2222,8 +2223,13 @@ function initWallet() {
 
   const storedNetwork = readStoredNetwork();
   if (storedNetwork) FreighterWallet.network = storedNetwork;
-  FreighterWallet.subscribe(render);
-  render(FreighterWallet.getState());
+  function onWalletStateChange(state) {
+    render(state);
+    if (typeof updateDashboardForWallet === 'function') updateDashboardForWallet(state);
+  }
+
+  FreighterWallet.subscribe(onWalletStateChange);
+  onWalletStateChange(FreighterWallet.getState());
 
   if (dialog) dialog.addEventListener('modal-open', checkFreighter);
   if (freighterOption) {
@@ -2244,6 +2250,139 @@ function initWallet() {
   document.addEventListener('retinax:languagechange', () => render(FreighterWallet.getState()));
 }
 
+
+/* ==========================================================================
+   Patient Dashboard, Access Grants & Claims (issues #629, #630, #631)
+   ========================================================================== */
+const DASHBOARD_DEMO = {
+  grants: [
+    { id: 'grant-001', granteeName: 'Dr. Alice Smith', grantee: 'GDRALICEDEMO000000000000000000000000000000000000000000', scope: 'Read records', expiresAt: new Date(Date.now() + 1000*60*60*24*14).toISOString() },
+    { id: 'grant-002', granteeName: 'City Vision Clinic', grantee: 'GCLINICDEMO00000000000000000000000000000000000000000', scope: 'Read + Write', expiresAt: new Date(Date.now() + 1000*60*60*24*2).toISOString() },
+    { id: 'grant-003', granteeName: 'Research Study #12', grantee: 'GRESEARCHDEMO000000000000000000000000000000000000000', scope: 'Anonymized read', expiresAt: new Date(Date.now() - 1000*60*60*24*1).toISOString() },
+  ],
+  audit: [
+    { sequence: 1042, timestamp: Math.floor(Date.now()/1000) - 3600, actor: 'GDRALICE...0000', action: 'record.read', target: 'exam/8831', result: 'ok' },
+    { sequence: 1041, timestamp: Math.floor(Date.now()/1000) - 86400, actor: 'GPATIENT...DEMO', action: 'grant.create', target: 'GDRALICE...0000', result: 'ok' },
+    { sequence: 1040, timestamp: Math.floor(Date.now()/1000) - 172800, actor: 'GPATIENT...DEMO', action: 'prescription.publish', target: 'rx/102', result: 'ok' },
+  ],
+  claims: [
+    { id: 'CLM-2026-001', provider: 'VisionCare Plus', service: 'Comprehensive eye exam', amount: 180.00, currency: 'USD', status: 'approved', submitted_at: '2026-05-02' },
+    { id: 'CLM-2026-002', provider: 'OptiHealth', service: 'Prescription lenses', amount: 320.50, currency: 'USD', status: 'pending', submitted_at: '2026-05-18' },
+    { id: 'CLM-2026-003', provider: 'VisionCare Plus', service: 'Retinal imaging', amount: 95.00, currency: 'USD', status: 'processing', submitted_at: '2026-05-20' },
+    { id: 'CLM-2026-004', provider: 'MediEye', service: 'Contact lens fitting', amount: 150.00, currency: 'USD', status: 'denied', submitted_at: '2026-04-11' },
+  ],
+};
+
+function shortAddr(addr) {
+  if (!addr || addr.length < 12) return addr || '-';
+  return addr.slice(0, 4) + '...' + addr.slice(-4);
+}
+
+function initDashboard() {
+  const grantsEl = document.getElementById('dashboard-access-grants');
+  const auditEl = document.getElementById('dashboard-audit-log');
+  const claimsEl = document.getElementById('insurance-claims-list');
+  const auditEmpty = document.getElementById('dashboard-audit-empty');
+  const auditError = document.getElementById('dashboard-audit-error');
+
+  // Initialize mount-based components (they don't auto-init in all cases).
+  document.querySelectorAll('.prescription-list-mount').forEach(function (el) {
+    if (!el._rxPrescriptionList && typeof PrescriptionList !== 'undefined') {
+      try { el._rxPrescriptionList = new PrescriptionList(el); } catch (_) { /* noop */ }
+    }
+  });
+  document.querySelectorAll('.patient-card-mount').forEach(function (el) {
+    if (!el._rxPatientCard && typeof PatientCard !== 'undefined' && !el.querySelector('.patient-card-component')) {
+      try { el._rxPatientCard = new PatientCard(el); } catch (_) { /* noop */ }
+    }
+  });
+
+  // Seed with demo data so the UI is visible / testable without chain state.
+  if (grantsEl) {
+    grantsEl.grants = DASHBOARD_DEMO.grants.slice();
+    grantsEl.signRevoke = async function (grant) {
+      const fw = typeof FreighterWallet !== 'undefined' ? FreighterWallet : null;
+      if (!fw || !fw.isConnected()) {
+        throw new Error('Connect your Stellar wallet to sign revoke_access.');
+      }
+      // Request wallet interaction to prove intent (signing flow hook).
+      await fw.connect();
+      // In a full deployment this would build+sign a Soroban revoke_access tx
+      // against the configured access_control contract for the selected network.
+      await new Promise(function (resolve) { setTimeout(resolve, 900); });
+      return { ok: true };
+    };
+  }
+
+  if (auditEl) {
+    auditEl.entries = DASHBOARD_DEMO.audit.slice();
+    if (auditEmpty) auditEmpty.hidden = true;
+  }
+  if (auditError) { auditError.hidden = true; auditError.textContent = ''; }
+
+  if (claimsEl) {
+    claimsEl.loading = true;
+    // Simulate loading state, then show demo claims.
+    setTimeout(function () {
+      claimsEl.loading = false;
+      claimsEl.error = '';
+      claimsEl.claims = DASHBOARD_DEMO.claims.slice();
+    }, 350);
+  }
+
+  // Expose updater for wallet integration.
+  window.updateDashboardForWallet = function (state) {
+    const gate = document.getElementById('dashboard-wallet-gate');
+    const connected = state && state.connected;
+    if (gate) {
+      gate.classList.toggle('connected', !!connected);
+      gate.innerHTML = connected
+        ? '<p><strong>Connected:</strong> <code>' + shortAddr(state.address) + '</code> on ' + (state.network || 'testnet') + '. Showing dashboard data for this wallet (demo/testnet view).</p>'
+        : '<p><strong>Wallet not connected.</strong> Connect your Stellar wallet to view your own dashboard data. Showing sample testnet data for preview.</p>';
+    }
+
+    // Update patient card identity when connected.
+    const cardMount = document.getElementById('dashboard-patient-card');
+    if (cardMount) {
+      if (connected) {
+        cardMount.setAttribute('data-patient-id', shortAddr(state.address));
+        cardMount.setAttribute('data-patient-name', 'Wallet ' + shortAddr(state.address));
+      } else {
+        cardMount.setAttribute('data-patient-id', 'G...DEMO');
+        cardMount.setAttribute('data-patient-name', 'Connected Patient');
+      }
+      // re-render patient card
+      cardMount.innerHTML = '';
+      cardMount._rxPatientCard = null;
+      if (typeof PatientCard !== 'undefined') {
+        try { cardMount._rxPatientCard = new PatientCard(cardMount); } catch (_) { /* keep static */ }
+      }
+    }
+
+    // For a real deployment, fetch per-wallet records here using the configured
+    // testnet contract IDs (root.RETINAX_DEPLOYMENTS/root.RETINAX_CONTRACTS).
+    // We keep demo data visible but label state clearly.
+    if (auditEl) {
+      if (connected) {
+        const perWallet = DASHBOARD_DEMO.audit.map(function (e, i) {
+          return Object.assign({}, e, { actor: i === 1 ? shortAddr(state.address) : e.actor });
+        });
+        auditEl.entries = perWallet;
+        if (auditEmpty) auditEmpty.hidden = perWallet.length !== 0;
+        if (auditError) { auditError.hidden = true; auditError.textContent = ''; }
+      } else {
+        auditEl.entries = DASHBOARD_DEMO.audit.slice();
+        if (auditEmpty) auditEmpty.hidden = DASHBOARD_DEMO.audit.length !== 0;
+      }
+    }
+  };
+
+  // Apply current wallet state if already known.
+  if (typeof FreighterWallet !== 'undefined' && FreighterWallet.getState) {
+    window.updateDashboardForWallet(FreighterWallet.getState());
+  }
+}
+
 /* ==========================================================================
    Site Navigation Accessibility & Active States
    ========================================================================== */
@@ -2260,7 +2399,7 @@ function initNavigationA11y() {
   });
 
   // Track active section on scroll
-  const sectionIds = ['overview', 'privacy', 'ai-oracle', 'demo', 'contracts'];
+  const sectionIds = ['overview', 'dashboard', 'claims', 'privacy', 'ai-oracle', 'demo', 'contracts'];
   const sections = sectionIds.map((id) => document.getElementById(id)).filter(Boolean);
 
   if ('IntersectionObserver' in window && sections.length) {

@@ -28,6 +28,11 @@
   <link rel="stylesheet" href="components/repo-avatar.css">
   <link rel="stylesheet" href="components/contract-address-display.css">
   <link rel="stylesheet" href="components/skeleton.css">
+  <link rel="stylesheet" href="components/empty-state.css">
+  <link rel="stylesheet" href="components/insurance-claims.css">
+  <link rel="stylesheet" href="components/access-grants.css">
+  <link rel="stylesheet" href="components/prescription-list.css">
+  <link rel="stylesheet" href="components/audit-log-table.css">
 </head>
 <body>
   <!-- Skip to Main Content Link for Keyboard & Screen Reader Users -->
@@ -51,8 +56,9 @@
       <nav class="nav-menu" id="primary-nav" aria-label="Main Navigation">
         <ul class="nav-links" role="menubar">
           <li role="none"><a href="#overview" class="nav-link" role="menuitem" aria-label="Overview section" data-i18n-aria-label="nav.overviewAria" aria-current="page" data-i18n="nav.overview">Overview</a></li>
+          <li role="none"><a href="#dashboard" class="nav-link" role="menuitem" aria-label="Dashboard section">Dashboard</a></li>
+          <li role="none"><a href="#claims" class="nav-link" role="menuitem" aria-label="Claims section">Claims</a></li>
           <li role="none"><a href="#privacy" class="nav-link" role="menuitem" aria-label="ZK Privacy section" data-i18n-aria-label="nav.privacyAria" data-i18n="nav.privacy">ZK Privacy</a></li>
-          <li role="none"><a href="#ai-oracle" class="nav-link" role="menuitem" aria-label="AI Oracle section" data-i18n-aria-label="nav.aiOracleAria" data-i18n="nav.aiOracle">AI Oracle</a></li>
           <li role="none"><a href="#demo" class="nav-link" role="menuitem" aria-label="Playground section" data-i18n-aria-label="nav.playgroundAria" data-i18n="nav.playground">Playground</a></li>
           <li role="none"><a href="#contracts" class="nav-link" role="menuitem" aria-label="Contracts section" data-i18n-aria-label="nav.contractsAria" data-i18n="nav.contracts">Contracts</a></li>
         </ul>
@@ -506,6 +512,84 @@ get_role(user: G...)</pre>
       </div>
     </div>
   </section>
+
+  <!-- Patient Dashboard (assembled from existing components) -->
+  <section class="feature-segment" id="dashboard" aria-labelledby="dashboard-title">
+    <div class="container">
+      <div class="section-header" data-aos="fade-up">
+        <div class="hero-tag">Patient Dashboard</div>
+        <h2 id="dashboard-title" class="section-title">Your Health Dashboard</h2>
+        <p class="section-desc">Profile, prescriptions, access grants, and audit activity for the connected wallet. Connect a wallet to load your data from testnet configuration.</p>
+      </div>
+
+      <div id="dashboard-wallet-gate" class="dashboard-wallet-gate" role="status" aria-live="polite">
+        <p><strong>Wallet not connected.</strong> Connect your Stellar wallet to view your own dashboard data. Showing sample testnet data for preview.</p>
+      </div>
+
+      <div class="dashboard-grid" data-aos="fade-up">
+        <div class="dashboard-card dashboard-card--profile">
+          <h3 class="dashboard-card__title">Profile</h3>
+          <div class="patient-card-mount"
+               id="dashboard-patient-card"
+               data-patient-id="G...DEMO"
+               data-patient-name="Connected Patient"
+               data-age="34"
+               data-gender="F"
+               data-last-visit="2026-05-10"
+               data-next-appointment="2026-06-15T14:30:00Z"
+               data-conditions='["Myopia", "Astigmatism"]'
+               data-prescriptions='[{"type":"OD","sphere":"-2.50","cylinder":"-0.75","axis":"180"},{"type":"OS","sphere":"-2.75","cylinder":"-0.50","axis":"175"}]'
+               data-recent-exams="3"
+               data-care-provider="Dr. Smith"></div>
+        </div>
+
+        <div class="dashboard-card dashboard-card--prescriptions">
+          <h3 class="dashboard-card__title">Prescriptions</h3>
+          <div class="prescription-list-mount"
+               id="dashboard-prescriptions"
+               data-title="Active Prescriptions"
+               data-page-size="3"
+               data-prescriptions='[
+                 {"id":101,"lens_type":"SingleVision","right_eye":{"sphere":"-2.50","cylinder":"-0.75","axis":"180","add":"+1.00","pd":"32.0"},"left_eye":{"sphere":"-2.75","cylinder":"-0.50","axis":"175","add":"+1.00","pd":"31.5"}},
+                 {"id":102,"lens_type":"ContactLens","right_eye":{"sphere":"-2.25","cylinder":"-0.50","axis":"10","add":"","pd":"31.0"},"left_eye":{"sphere":"-2.50","cylinder":"-0.50","axis":"170","add":"","pd":"31.0"}}
+               ]'></div>
+        </div>
+      </div>
+
+      <div class="dashboard-grid dashboard-grid--single" data-aos="fade-up">
+        <div class="dashboard-card">
+          <h3 class="dashboard-card__title">Access Grants</h3>
+          <p class="dashboard-card__desc">Active permissions you have granted. Revoking requires a wallet signature and removes the grant on success.</p>
+          <access-grants id="dashboard-access-grants"></access-grants>
+        </div>
+      </div>
+
+      <div class="dashboard-grid dashboard-grid--single" data-aos="fade-up">
+        <div class="dashboard-card">
+          <h3 class="dashboard-card__title">Audit Log</h3>
+          <p class="dashboard-card__desc">Recent on-chain activity for your account.</p>
+          <audit-log-table id="dashboard-audit-log"></audit-log-table>
+          <p id="dashboard-audit-empty" class="dashboard-empty-note" hidden>No audit entries found for this wallet.</p>
+          <p id="dashboard-audit-error" class="dashboard-error-note" role="alert" hidden></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Insurance Claims -->
+  <section class="feature-segment alt-bg" id="claims" aria-labelledby="claims-title">
+    <div class="container">
+      <div class="section-header" data-aos="fade-up">
+        <div class="hero-tag">Insurance</div>
+        <h2 id="claims-title" class="section-title">Insurance Claims</h2>
+        <p class="section-desc">Track vision-care insurance claims, their status, and amounts.</p>
+      </div>
+      <div class="dashboard-card" data-aos="fade-up">
+        <insurance-claims id="insurance-claims-list" title="Your Claims"></insurance-claims>
+      </div>
+      <p class="dashboard-note">Demo data shown. Connect a wallet on testnet to load account claims when contract data is available.</p>
+    </div>
+  </section>
   </main>
 
   <!-- FAQ Accordion -->
@@ -679,6 +763,12 @@ get_role(user: G...)</pre>
   <!-- RepoAvatar Standalone Component -->
   <script src="components/repo-avatar.js"></script>
   <script src="components/contract-address-display.js"></script>
+  <script src="components/empty-state.js"></script>
+  <script src="components/patient-card.js"></script>
+  <script src="components/prescription-list.js"></script>
+  <script src="components/audit-log-table.js"></script>
+  <script src="components/insurance-claims.js"></script>
+  <script src="components/access-grants.js"></script>
 
   <!-- i18n Loader & Contract Registry Grid -->
   <script src="i18n/loader.js"></script>

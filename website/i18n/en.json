@@ -36,7 +36,9 @@
     "connectWallet": "Connect Wallet",
     "connectWalletAria": "Connect Stellar Wallet",
     "githubOrg": "GitHub Org",
-    "githubAria": "View RetinaX on GitHub (opens in new tab)"
+    "githubAria": "View RetinaX on GitHub (opens in new tab)",
+    "dashboard": "Dashboard",
+    "claims": "Claims"
   },
   "hero": {
     "tagHealthcare": "Healthcare Infrastructure",
@@ -371,5 +373,20 @@
     "copyContractAddress": "Copy contract address",
     "contractAddressCopied": "Contract address copied",
     "copyContractAddressFailed": "Copy contract address failed"
+  },
+  "dashboard": {
+    "title": "Your Health Dashboard",
+    "walletDisconnected": "Wallet not connected. Connect your Stellar wallet to view your own dashboard data. Showing sample testnet data for preview.",
+    "profile": "Profile",
+    "prescriptions": "Prescriptions",
+    "grants": "Access Grants",
+    "grantsDesc": "Active permissions you have granted. Revoking requires a wallet signature and removes the grant on success.",
+    "audit": "Audit Log",
+    "auditDesc": "Recent on-chain activity for your account."
+  },
+  "claims": {
+    "title": "Insurance Claims",
+    "desc": "Track vision-care insurance claims, their status, and amounts.",
+    "demoNote": "Demo data shown. Connect a wallet on testnet to load account claims when contract data is available."
   }
 }

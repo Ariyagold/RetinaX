@@ -383,3 +383,7 @@ each other catalog in the same pull request.
 - [ ] New strings exist in every `i18n/*.json` catalog
 - [ ] `npm run format:check`, `npm run lint` and `npm test` pass in `website/`
 - [ ] Any new CDN dependency is pinned, guarded, declared in ESLint, and listed in this guide
+
+## Component gallery
+
+Open `website/component-gallery.html` in a browser (or serve the `website/` folder) to view every website component in its main states. The gallery includes theme and language switches so contributors can verify light/dark and i18n behavior without wiring contract data.

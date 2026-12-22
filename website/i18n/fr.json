@@ -36,7 +36,9 @@
     "connectWallet": "Connecter le portefeuille",
     "connectWalletAria": "Connecter le portefeuille Stellar",
     "githubOrg": "Organisation GitHub",
-    "githubAria": "Voir RetinaX sur GitHub (ouvre un nouvel onglet)"
+    "githubAria": "Voir RetinaX sur GitHub (ouvre un nouvel onglet)",
+    "dashboard": "Tableau de bord",
+    "claims": "Réclamations"
   },
   "hero": {
     "tagHealthcare": "Infrastructure de santé",
@@ -371,5 +373,20 @@
     "statusVerified": "Vérifié",
     "statusSyncing": "Synchronisation",
     "statusArchived": "Archivé"
+  },
+  "dashboard": {
+    "title": "Votre tableau de bord santé",
+    "walletDisconnected": "Portefeuille non connecté. Connectez votre portefeuille Stellar pour voir vos données. Affichage de données de démonstration testnet.",
+    "profile": "Profil",
+    "prescriptions": "Ordonnances",
+    "grants": "Accès accordés",
+    "grantsDesc": "Autorisations actives que vous avez accordées. La révocation nécessite une signature du portefeuille et supprime l’accès en cas de succès.",
+    "audit": "Journal d’audit",
+    "auditDesc": "Activité récente on-chain de votre compte."
+  },
+  "claims": {
+    "title": "Réclamations d’assurance",
+    "desc": "Suivez les réclamations de soins visuels, leur statut et leurs montants.",
+    "demoNote": "Données de démonstration. Connectez un portefeuille sur testnet pour charger les réclamations du compte lorsque les données du contrat sont disponibles."
   }
 }

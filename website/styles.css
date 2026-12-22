@@ -1392,3 +1392,55 @@ modal-dialog {
     scroll-behavior: auto !important;
   }
 }
+
+/* ===== Dashboard / Claims (issues #629 #630 #631) ===== */
+.dashboard-wallet-gate{
+  margin: 0 0 1.25rem;
+  padding: 0.9rem 1rem;
+  background: var(--clinical-blue-light);
+  color: var(--clinical-navy);
+  border: 1px solid rgba(2,132,199,0.2);
+  border-radius: var(--radius-md);
+  font-size: 0.9rem;
+}
+.dashboard-wallet-gate.connected{
+  background: var(--clinical-teal-light);
+  border-color: rgba(13,148,136,0.25);
+  color: var(--clinical-teal-dark);
+}
+.dashboard-grid{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+  margin-top: 1.25rem;
+}
+.dashboard-grid--single{ grid-template-columns: 1fr; }
+.dashboard-card{
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 1.25rem;
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+.dashboard-card__title{
+  margin: 0 0 0.75rem;
+  font-family: var(--font-serif);
+  font-size: 1.2rem;
+  color: var(--clinical-navy);
+}
+.dashboard-card__desc{
+  margin: -0.25rem 0 1rem;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+.dashboard-empty-note,.dashboard-error-note,.dashboard-note{
+  margin-top: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+.dashboard-error-note{ color: var(--status-rose); }
+.dashboard-note{ margin-top: 1rem; font-style: italic; }
+@media (max-width: 900px){
+  .dashboard-grid{ grid-template-columns: 1fr; }
+}

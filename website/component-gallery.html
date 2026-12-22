@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" data-language="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RetinaX — Component Gallery</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="components/navbar.css">
+  <link rel="stylesheet" href="components/responsive.css">
+  <link rel="stylesheet" href="components/repo-avatar.css">
+  <link rel="stylesheet" href="components/contract-address-display.css">
+  <link rel="stylesheet" href="components/skeleton.css">
+  <link rel="stylesheet" href="components/empty-state.css">
+  <link rel="stylesheet" href="components/insurance-claims.css">
+  <link rel="stylesheet" href="components/access-grants.css">
+  <link rel="stylesheet" href="components/prescription-list.css">
+  <link rel="stylesheet" href="components/audit-log-table.css">
+  <link rel="stylesheet" href="components/patient-card.css">
+  <link rel="stylesheet" href="components/permissions-toggle.css">
+  <link rel="stylesheet" href="components/appointment-scheduling.css">
+  <link rel="stylesheet" href="components/provider-directory.css">
+  <link rel="stylesheet" href="components/examination-viewer.css">
+  <link rel="stylesheet" href="components/global-spinner.css">
+  <link rel="stylesheet" href="components/error-feedback.css">
+  <link rel="stylesheet" href="components/accordion.css">
+  <link rel="stylesheet" href="components/connect-wallet.css">
+  <link rel="stylesheet" href="components/demo.css">
+  <style>
+    .gallery-wrap { max-width: 1200px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+    .gallery-header { display:flex; gap:1rem; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; margin-bottom:2rem; }
+    .gallery-title { font-family: var(--font-serif); font-size: 2rem; color: var(--clinical-navy); margin:0; }
+    .gallery-sub { color: var(--text-muted); margin:0.35rem 0 0; max-width: 720px; }
+    .gallery-controls { display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap; }
+    .gallery-section { margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--border-color); }
+    .gallery-section h2 { font-size: 1.1rem; margin:0 0 0.25rem; color: var(--clinical-navy); }
+    .gallery-section p { margin:0 0 1rem; color: var(--text-muted); font-size:0.9rem; }
+    .gallery-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; align-items:start; }
+    .gallery-card { background: var(--bg-surface); border:1px solid var(--border-color); border-radius: 12px; padding: 1rem; box-shadow: var(--shadow-sm); }
+    .gallery-card h3 { margin:0 0 0.75rem; font-size:0.85rem; text-transform:uppercase; letter-spacing:.04em; color: var(--text-light); }
+    .gallery-row { display:flex; gap:0.75rem; flex-wrap:wrap; align-items:center; }
+    .demo-box { padding:1rem; border:1px dashed var(--border-color); border-radius:10px; background: var(--bg-subtle); }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+  <main id="main-content" class="gallery-wrap">
+    <div class="gallery-header">
+      <div>
+        <p class="hero-tag">Developer Reference</p>
+        <h1 class="gallery-title">Component Gallery</h1>
+        <p class="gallery-sub">Every website component in its main states. Use the controls to verify theme and language behavior.</p>
+      </div>
+      <div class="gallery-controls">
+        <div class="language-selector">
+          <span class="language-selector__icon" aria-hidden="true">🌐</span>
+          <label class="sr-only" for="language-selector">Language</label>
+          <select id="language-selector" name="language" autocomplete="off" aria-label="Select language">
+            <option value="en" lang="en">English</option>
+            <option value="es" lang="es">Español</option>
+            <option value="fr" lang="fr">Français</option>
+            <option value="pt" lang="pt">Português</option>
+          </select>
+        </div>
+        <button class="btn btn-secondary theme-toggle" id="theme-toggle" type="button" aria-pressed="false">🌙 Dark mode</button>
+        <a class="btn btn-outline" href="index.html">Back to site</a>
+      </div>
+    </div>
+
+    <section class="gallery-section" aria-labelledby="g-empty">
+      <h2 id="g-empty">empty-state</h2>
+      <p>Default and action states.</p>
+      <div class="gallery-grid">
+        <div class="gallery-card"><h3>Default</h3><empty-state></empty-state></div>
+        <div class="gallery-card"><h3>With action</h3><empty-state heading="No claims yet" message="Claims will appear here." action-label="Add claim"></empty-state></div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-insurance">
+      <h2 id="g-insurance">insurance-claims</h2>
+      <p>Loaded, loading, error, and empty states.</p>
+      <div class="gallery-grid">
+        <div class="gallery-card" style="grid-column:1/-1"><h3>Loaded</h3><insurance-claims id="gallery-claims"></insurance-claims></div>
+        <div class="gallery-card"><h3>Loading</h3><insurance-claims id="gallery-claims-loading"></insurance-claims></div>
+        <div class="gallery-card"><h3>Error</h3><insurance-claims id="gallery-claims-error"></insurance-claims></div>
+        <div class="gallery-card"><h3>Empty</h3><insurance-claims id="gallery-claims-empty"></insurance-claims></div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-grants">
+      <h2 id="g-grants">access-grants</h2>
+      <p>Active grants with expiry and one-click revoke; empty state.</p>
+      <div class="gallery-grid">
+        <div class="gallery-card" style="grid-column:1/-1"><h3>Active grants</h3><access-grants id="gallery-grants"></access-grants></div>
+        <div class="gallery-card"><h3>Empty</h3><access-grants id="gallery-grants-empty"></access-grants></div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-permissions">
+      <h2 id="g-permissions">permissions-toggle</h2>
+      <p>On, off, and disabled states.</p>
+      <div class="gallery-card">
+        <div class="gallery-row" style="flex-direction:column;align-items:flex-start;">
+          <permissions-toggle permission="read_records" label="Read records" checked></permissions-toggle>
+          <permissions-toggle permission="write_records" label="Write records"></permissions-toggle>
+          <permissions-toggle permission="admin" label="Admin (disabled)" disabled></permissions-toggle>
+        </div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-patient">
+      <h2 id="g-patient">patient-card</h2>
+      <p>Patient summary card.</p>
+      <div class="gallery-card" style="max-width:520px">
+        <div class="patient-card-mount" data-patient-id="G...ABCD" data-patient-name="Jane Doe" data-age="34" data-gender="F" data-last-visit="2026-05-10" data-next-appointment="2026-06-15T14:30:00Z" data-conditions='["Myopia","Astigmatism"]' data-prescriptions='[{"type":"OD","sphere":"-2.50","cylinder":"-0.75","axis":"180"},{"type":"OS","sphere":"-2.75","cylinder":"-0.50","axis":"175"}]' data-recent-exams="3" data-care-provider="Dr. Smith"></div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-rx">
+      <h2 id="g-rx">prescription-list</h2>
+      <p>Prescription list with pagination-ready rendering.</p>
+      <div class="gallery-card">
+        <div class="prescription-list-mount" data-title="Prescriptions" data-page-size="5" data-prescriptions='[{"id":101,"lens_type":"SingleVision","right_eye":{"sphere":"-2.50","cylinder":"-0.75","axis":"180","add":"+1.00","pd":"32.0"},"left_eye":{"sphere":"-2.75","cylinder":"-0.50","axis":"175","add":"+1.00","pd":"31.5"}},{"id":102,"lens_type":"ContactLens","right_eye":{"sphere":"-2.25","cylinder":"-0.50","axis":"10","add":"","pd":"31.0"},"left_eye":{"sphere":"-2.50","cylinder":"-0.50","axis":"170","add":"","pd":"31.0"}}]'></div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-audit">
+      <h2 id="g-audit">audit-log-table</h2>
+      <p>Filterable audit log table; empty state.</p>
+      <div class="gallery-grid">
+        <div class="gallery-card" style="grid-column:1/-1"><h3>With entries</h3><audit-log-table id="gallery-audit"></audit-log-table></div>
+        <div class="gallery-card"><h3>Empty</h3><audit-log-table id="gallery-audit-empty"></audit-log-table></div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-exam">
+      <h2 id="g-exam">examination-viewer</h2>
+      <p>Eye examination results (IOP, visual acuity, slit lamp, notes).</p>
+      <div class="gallery-card">
+        <examination-viewer id="gallery-exam"></examination-viewer>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-appointment">
+      <h2 id="g-appointment">appointment-scheduling</h2>
+      <p>Scheduling form component.</p>
+      <div class="gallery-card"><div id="gallery-appointment"></div></div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-provider">
+      <h2 id="g-provider">provider-directory</h2>
+      <p>Provider search/listing component.</p>
+      <div class="gallery-card"><div id="gallery-provider"></div></div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-repo">
+      <h2 id="g-repo">repo-avatar</h2>
+      <p>Repository avatar in sizes and fallback.</p>
+      <div class="gallery-card">
+        <div class="gallery-row">
+          <repo-avatar name="RetinaX" size="sm"></repo-avatar>
+          <repo-avatar name="RetinaX" size="md"></repo-avatar>
+          <repo-avatar name="RetinaX" size="lg"></repo-avatar>
+          <repo-avatar name="RetinaX Org" src="assets/logo.jpg" size="lg"></repo-avatar>
+        </div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-contract">
+      <h2 id="g-contract">contract-address-display</h2>
+      <p>Contract address with copy affordance.</p>
+      <div class="gallery-card">
+        <contract-address-display label="Access Control" address="CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"></contract-address-display>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-wallet">
+      <h2 id="g-wallet">connect-wallet (web component)</h2>
+      <p>Wallet connect button states.</p>
+      <div class="gallery-card">
+        <div class="gallery-row">
+          <connect-wallet-button label="Connect Wallet"></connect-wallet-button>
+          <connect-wallet-button label="Connect Wallet" loading></connect-wallet-button>
+        </div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-spinner">
+      <h2 id="g-spinner">global-spinner</h2>
+      <p>Loading indicator (inline demo).</p>
+      <div class="gallery-card">
+        <div class="global-spinner" role="status" aria-live="polite" aria-label="Loading" style="position:static;display:inline-flex;opacity:1;pointer-events:auto;">
+          <div class="global-spinner__ring" aria-hidden="true"></div>
+          <span class="global-spinner__label">Loading…</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-feedback">
+      <h2 id="g-feedback">error-feedback</h2>
+      <p>Error feedback banner.</p>
+      <div class="gallery-card">
+        <div class="error-feedback error-feedback--visible" role="alert">
+          <span class="error-feedback__icon" aria-hidden="true">!</span>
+          <div class="error-feedback__body">
+            <strong class="error-feedback__title">Something went wrong</strong>
+            <p class="error-feedback__message">Unable to load records. Please try again.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-accordion">
+      <h2 id="g-accordion">accordion</h2>
+      <p>Expandable FAQ/details component.</p>
+      <div class="gallery-card">
+        <div class="accordion">
+          <button class="accordion__trigger" aria-expanded="true" aria-controls="gal-acc-1" id="gal-acc-btn-1">
+            <span>How is data protected?</span><span class="accordion__icon" aria-hidden="true">−</span>
+          </button>
+          <div id="gal-acc-1" class="accordion__panel" role="region" aria-labelledby="gal-acc-btn-1">
+            <p>Records are encrypted client-side before storage, and access is controlled on-chain.</p>
+          </div>
+          <button class="accordion__trigger" aria-expanded="false" aria-controls="gal-acc-2" id="gal-acc-btn-2">
+            <span>Can I revoke access?</span><span class="accordion__icon" aria-hidden="true">+</span>
+          </button>
+          <div id="gal-acc-2" class="accordion__panel" role="region" aria-labelledby="gal-acc-btn-2" hidden>
+            <p>Yes. Use the access grants panel to revoke a grant with a wallet signature.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-skeleton">
+      <h2 id="g-skeleton">skeleton</h2>
+      <p>Loading placeholder styles.</p>
+      <div class="gallery-card">
+        <div class="skeleton skeleton--title" style="width:60%;height:1.2rem;margin-bottom:0.75rem;"></div>
+        <div class="skeleton skeleton--text" style="height:0.9rem;margin-bottom:0.5rem;"></div>
+        <div class="skeleton skeleton--text" style="width:80%;height:0.9rem;"></div>
+      </div>
+    </section>
+
+    <section class="gallery-section" aria-labelledby="g-navbar">
+      <h2 id="g-navbar">navbar / responsive / demo / buttons / base / footer / features / layout / contracts / hero / simulator</h2>
+      <p>Layout/style components are demonstrated by this page and the main site: <code>navbar.css</code>, <code>responsive.css</code>, <code>demo.css</code>, <code>buttons.css</code>, <code>base.css</code>, <code>footer.css</code>, <code>features.css</code>, <code>layout.css</code>, <code>contracts.css</code>, <code>hero.css</code>, <code>simulator.css</code>. The main <a href="index.html">index.html</a> uses them in production context.</p>
+      <div class="gallery-card">
+        <div class="gallery-row">
+          <a class="btn btn-primary" href="index.html#demo">Primary button</a>
+          <button class="btn btn-secondary" type="button">Secondary button</button>
+          <a class="btn btn-outline" href="index.html">Outline button</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="utils.js"></script>
+  <script src="components/repo-avatar.js"></script>
+  <script src="components/contract-address-display.js"></script>
+  <script src="components/empty-state.js"></script>
+  <script src="components/patient-card.js"></script>
+  <script src="components/prescription-list.js"></script>
+  <script src="components/audit-log-table.js"></script>
+  <script src="components/insurance-claims.js"></script>
+  <script src="components/access-grants.js"></script>
+  <script src="components/permissions-toggle.js"></script>
+  <script src="components/examination-viewer.js"></script>
+  <script src="components/appointment-scheduling.js"></script>
+  <script src="components/provider-directory.js"></script>
+  <script src="components/connect-wallet.js"></script>
+  <script src="components/global-spinner.js"></script>
+  <script src="components/error-feedback.js"></script>
+  <script src="components/accordion.js"></script>
+  <script src="components/contract-grid.js"></script>
+  <script src="i18n/loader.js"></script>
+  <script>
+    (function () {
+      // Theme toggle
+      var root = document.documentElement;
+      var toggle = document.getElementById('theme-toggle');
+      var key = 'retinax-theme';
+      function setTheme(t) {
+        root.dataset.theme = t;
+        if (toggle) { toggle.setAttribute('aria-pressed', String(t === 'dark')); toggle.textContent = t === 'dark' ? '☀️ Light mode' : '🌙 Dark mode'; }
+      }
+      var stored = null; try { stored = localStorage.getItem(key); } catch (_) {}
+      setTheme(stored === 'dark' || stored === 'light' ? stored : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+      if (toggle) toggle.addEventListener('click', function () { var t = root.dataset.theme === 'dark' ? 'light' : 'dark'; setTheme(t); try { localStorage.setItem(key, t); } catch (_) {} });
+
+      // Seed components
+      var claims = document.getElementById('gallery-claims');
+      if (claims) claims.claims = [
+        { id: 'CLM-2026-001', provider: 'VisionCare Plus', service: 'Comprehensive eye exam', amount: 180.00, currency: 'USD', status: 'approved', submitted_at: '2026-05-02' },
+        { id: 'CLM-2026-002', provider: 'OptiHealth', service: 'Prescription lenses', amount: 320.50, currency: 'USD', status: 'pending', submitted_at: '2026-05-18' },
+        { id: 'CLM-2026-003', provider: 'MediEye', service: 'Contact lens fitting', amount: 150.00, currency: 'USD', status: 'denied', submitted_at: '2026-04-11' }
+      ];
+      var cl = document.getElementById('gallery-claims-loading'); if (cl) cl.loading = true;
+      var ce = document.getElementById('gallery-claims-error'); if (ce) ce.error = 'Failed to load claims. Please try again.';
+      var cempty = document.getElementById('gallery-claims-empty'); if (cempty) cempty.claims = [];
+
+      var grants = document.getElementById('gallery-grants');
+      if (grants) {
+        grants.grants = [
+          { id: 'g1', granteeName: 'Dr. Alice Smith', grantee: 'GDRALICE...0000', scope: 'Read records', expiresAt: new Date(Date.now()+86400000*14).toISOString() },
+          { id: 'g2', granteeName: 'City Vision Clinic', grantee: 'GCLINIC...0000', scope: 'Read + Write', expiresAt: new Date(Date.now()+86400000*2).toISOString() }
+        ];
+        grants.signRevoke = async function () { await new Promise(function(r){setTimeout(r, 700);}); };
+      }
+      var ge = document.getElementById('gallery-grants-empty'); if (ge) ge.grants = [];
+
+      var audit = document.getElementById('gallery-audit');
+      if (audit) audit.entries = [
+        { sequence: 1042, timestamp: Math.floor(Date.now()/1000)-3600, actor: 'GDRALICE...0000', action: 'record.read', target: 'exam/8831', result: 'ok' },
+        { sequence: 1041, timestamp: Math.floor(Date.now()/1000)-86400, actor: 'GPATIENT...DEMO', action: 'grant.create', target: 'GDRALICE...0000', result: 'ok' }
+      ];
+      var ae = document.getElementById('gallery-audit-empty'); if (ae) ae.entries = [];
+
+      var exam = document.getElementById('gallery-exam');
+      if (exam) exam.exam = {
+        visual_acuity: { uncorrected: { left_eye: '20/40', right_eye: '20/25' }, corrected: { left_eye: '20/20', right_eye: '20/20' } },
+        iop: { left_eye: 16, right_eye: 22, method: 'Goldmann', timestamp: 1760000000 },
+        slit_lamp: { cornea: 'Clear', anterior_chamber: 'Deep and quiet', iris: 'Normal', lens: 'Clear' },
+        clinical_notes: 'Follow-up in six months.'
+      };
+
+      // Appointment scheduling
+      if (typeof AppointmentScheduling !== 'undefined') {
+        var appt = document.getElementById('gallery-appointment');
+        if (appt) new AppointmentScheduling(appt, { providers: [{id:'p1', name:'Dr. Smith'}] });
+      }
+      // Provider directory
+      if (typeof ProviderDirectory !== 'undefined') {
+        var prov = document.getElementById('gallery-provider');
+        if (prov) new ProviderDirectory(prov, { providers: [
+          { id: 'p1', name: 'Dr. Alice Smith', specialty: 'Ophthalmology', location: 'Lagos', availability: 'Available', accepting: true },
+          { id: 'p2', name: 'Dr. Ben Okafor', specialty: 'Optometry', location: 'Abuja', availability: 'Busy', accepting: false }
+        ]});
+      }
+
+      // Patient/prescription mounts
+      document.querySelectorAll('.patient-card-mount').forEach(function(el){ if (typeof PatientCard !== 'undefined') try { new PatientCard(el); } catch(e){} });
+      document.querySelectorAll('.prescription-list-mount').forEach(function(el){ if (typeof PrescriptionList !== 'undefined') try { new PrescriptionList(el); } catch(e){} });
+
+      // Simple accordion behavior
+      document.querySelectorAll('.accordion__trigger').forEach(function(btn){
+        btn.addEventListener('click', function(){
+          var expanded = btn.getAttribute('aria-expanded') === 'true';
+          btn.setAttribute('aria-expanded', String(!expanded));
+          var icon = btn.querySelector('.accordion__icon'); if (icon) icon.textContent = expanded ? '+' : '−';
+          var panel = document.getElementById(btn.getAttribute('aria-controls'));
+          if (panel) panel.hidden = expanded;
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
